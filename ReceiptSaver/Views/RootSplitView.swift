@@ -28,7 +28,7 @@ struct RootSplitView: View {
         } content: {
             ReceiptListView()
         } detail: {
-            ReceiptDetailPlaceholder(receiptID: window.selection)
+            ReceiptDetailView(receiptID: window.selection)
         }
         .environment(window)
         .receiptCapture(window: window, app: app)

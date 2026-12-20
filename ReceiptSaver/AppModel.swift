@@ -26,6 +26,9 @@ final class AppModel {
     let store: ReceiptStore
     let processor: ReceiptProcessor
     let tags: TagLibrary
+    /// Map previews of receipts' printed addresses, cached in Caches/MapSnapshots
+    /// (the cache creates the folder on its first write).
+    let mapSnapshots: MapSnapshotCache
 
     // One-shot requests from outside any window (notification tap, App Intents — Task 17).
     // The active window consumes each one and clears it, so only one window reacts.
@@ -56,6 +59,8 @@ final class AppModel {
             extractor: ChainedExtractor(primary: ModelExtractor(), fallback: HeuristicExtractor()),
             geocoder: MapKitGeocoder())
         self.tags = TagLibrary(defaults: .standard)
+        self.mapSnapshots = MapSnapshotCache(directory: URL.cachesDirectory
+            .appendingPathComponent("MapSnapshots", isDirectory: true))
         self.lastError = launchError
     }
 
@@ -149,6 +154,24 @@ final class AppModel {
             await scheduler.reschedule(
                 receiptID: id, merchant: record.merchantName, returnBy: record.returnByDate,
                 status: record.returnStatus, now: .now)
+        }
+    }
+
+    /// After a store's return window changed: `setReturnWindow` recomputes return-by on every
+    /// receipt from that store (by normalized name, in any collection), so reschedule each of
+    /// them. Receipts it left alone are rescheduled to the same reminders, which is harmless.
+    func rescheduleReminders(forMerchant merchant: String) async {
+        let key = MerchantNameNormalizer.normalize(merchant)
+        guard !key.isEmpty else { return }
+        let records: [ReceiptRecord]
+        do {
+            records = try await store.allRecords()
+        } catch {
+            Self.logger.error("allRecords failed: \(error, privacy: .public)")
+            return
+        }
+        for record in records where MerchantNameNormalizer.normalize(record.merchantName ?? "") == key {
+            await rescheduleReminders(for: record.id)
         }
     }
 

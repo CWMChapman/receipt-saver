@@ -1,16 +1,94 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "%@ · %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "%1$@ · %2$@"
+          }
+        }
+      }
+    },
+    "^[%lld day](inflect: true)" : {
+
+    },
+    "^[%lld day](inflect: true) left" : {
+
+    },
+    "^[%lld day](inflect: true) left · %lld-day return window" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "^[%1$lld day](inflect: true) left · %2$lld-day return window"
+          }
+        }
+      }
+    },
     "^[%lld file](inflect: true) couldn't be imported." : {
+
+    },
+    "A date you set here isn't changed by the store's return window. Turn it off to stop tracking a return." : {
+
+    },
+    "Add" : {
+
+    },
+    "Add a note" : {
+
+    },
+    "Add Tag" : {
+
+    },
+    "Add the purchase date to get a return-by date." : {
+
+    },
+    "Add the store name to set a return window." : {
+
+    },
+    "Address" : {
 
     },
     "All" : {
 
     },
+    "Applies to every receipt from %@ whose return-by date you haven't set yourself." : {
+
+    },
+    "Barcode" : {
+
+    },
+    "Barcode %lld of %lld" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Barcode %1$lld of %2$lld"
+          }
+        }
+      }
+    },
+    "Barcode number %@" : {
+
+    },
+    "Barcode Unavailable" : {
+
+    },
     "Cancel" : {
 
     },
+    "Check details" : {
+
+    },
     "Choose a receipt to see its details." : {
+
+    },
+    "Close Barcode" : {
+
+    },
+    "Date" : {
 
     },
     "Delete" : {
@@ -22,22 +100,100 @@
     "Delete this receipt?" : {
 
     },
+    "Done" : {
+
+    },
+    "Edit" : {
+
+    },
+    "Edit Details" : {
+
+    },
+    "Edit Receipt" : {
+
+    },
+    "Family" : {
+
+    },
+    "Image Unavailable" : {
+
+    },
     "Import" : {
 
     },
     "It may have been deleted." : {
 
     },
+    "Kept" : {
+
+    },
     "Last day" : {
+
+    },
+    "Last day to return" : {
+
+    },
+    "Loading barcode" : {
+
+    },
+    "Loading page" : {
+
+    },
+    "Looks Good" : {
+
+    },
+    "Map showing %@" : {
+
+    },
+    "Map showing the store" : {
+
+    },
+    "Mark as Kept" : {
+
+    },
+    "Mark as Not Kept" : {
+
+    },
+    "Mark as Not Returned" : {
+
+    },
+    "Mark as Returned" : {
+
+    },
+    "Marks the details as checked" : {
 
     },
     "Mine" : {
 
     },
+    "More" : {
+
+    },
+    "More Actions" : {
+
+    },
     "Needs review" : {
 
     },
+    "New Tag" : {
+
+    },
+    "New Tag…" : {
+
+    },
     "New Window" : {
+
+    },
+    "Next Barcode" : {
+
+    },
+    "Next Page" : {
+
+    },
+    "No Barcode" : {
+
+    },
+    "No Pages" : {
 
     },
     "No Receipt Selected" : {
@@ -52,22 +208,81 @@
     "No receipts match this view." : {
 
     },
+    "No return date" : {
+
+    },
+    "Notes" : {
+
+    },
     "OK" : {
 
     },
     "Only the first %lld pages were imported." : {
 
     },
+    "Opens in Maps" : {
+
+    },
+    "Page %lld of %lld" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Page %1$lld of %2$lld"
+          }
+        }
+      }
+    },
+    "Photo of the barcode on the receipt" : {
+
+    },
+    "Previous Barcode" : {
+
+    },
+    "Previous Page" : {
+
+    },
+    "Purchase" : {
+
+    },
+    "Purchase Date" : {
+
+    },
     "Receipt" : {
+
+    },
+    "Receipt image" : {
 
     },
     "Receipt Not Found" : {
 
     },
+    "Receipt page %lld of %lld" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Receipt page %1$lld of %2$lld"
+          }
+        }
+      }
+    },
     "Receipt Saver" : {
 
     },
     "Receipt Saver couldn't open its storage. Receipts you add now won't be kept after you quit." : {
+
+    },
+    "Remove tag %@" : {
+
+    },
+    "Return" : {
+
+    },
+    "Return By" : {
+
+    },
+    "Return by %@" : {
 
     },
     "Return in ^[%lld day](inflect: true)" : {
@@ -76,7 +291,22 @@
     "Return soon" : {
 
     },
+    "Return window" : {
+
+    },
+    "Return Window" : {
+
+    },
+    "Return-by Date" : {
+
+    },
+    "Returned" : {
+
+    },
     "Review" : {
+
+    },
+    "Save" : {
 
     },
     "Scan or import a receipt to get started." : {
@@ -85,19 +315,74 @@
     "Scan Receipt" : {
 
     },
+    "Scanned %@ · %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Scanned %1$@ · %2$@"
+          }
+        }
+      }
+    },
     "Search store, item, amount" : {
+
+    },
+    "Set Return Window" : {
+
+    },
+    "Set Return Window…" : {
+
+    },
+    "Sets how many days this store allows for returns" : {
+
+    },
+    "Share PDF" : {
+
+    },
+    "Show Barcode" : {
+
+    },
+    "Show the cashier the number below." : {
+
+    },
+    "Shown First" : {
+
+    },
+    "Shows the barcode large for the cashier to scan" : {
+
+    },
+    "Shows this barcode first next time" : {
 
     },
     "Something Went Wrong" : {
 
     },
+    "Store" : {
+
+    },
+    "Store Address" : {
+
+    },
+    "Store Name" : {
+
+    },
     "Tag %@" : {
+
+    },
+    "Tag Name" : {
 
     },
     "Tags" : {
 
     },
+    "The barcode choice couldn't be saved." : {
+
+    },
     "The files couldn't be opened." : {
+
+    },
+    "The note couldn't be saved." : {
 
     },
     "The receipt and its images will be removed from this device." : {
@@ -109,10 +394,58 @@
     "The receipt couldn't be saved." : {
 
     },
+    "The receipt couldn't be updated." : {
+
+    },
+    "The return status couldn't be saved." : {
+
+    },
+    "The return window couldn't be saved." : {
+
+    },
+    "The return window has closed" : {
+
+    },
     "The scan couldn't be saved." : {
 
     },
     "The scanner stopped because of an error. Please try again." : {
+
+    },
+    "The store, date and total were read automatically and may be wrong." : {
+
+    },
+    "The tag is added to this receipt and to your tag list." : {
+
+    },
+    "The tags couldn't be saved." : {
+
+    },
+    "This barcode is shown first" : {
+
+    },
+    "This page's image couldn't be loaded." : {
+
+    },
+    "This receipt has no barcode." : {
+
+    },
+    "This receipt has no images." : {
+
+    },
+    "Total" : {
+
+    },
+    "Undo" : {
+
+    },
+    "Unknown Store" : {
+
+    },
+    "Use This One" : {
+
+    },
+    "Your changes couldn't be saved." : {
 
     }
   },
