@@ -37,6 +37,16 @@ public actor MapSnapshotCache {
         return "map_\(lat)_\(lon)_\(w)x\(h)_\(s)x_\(dark ? "dark" : "light").png"
     }
 
+    #if os(iOS)
+    @MainActor
+    private static func traits(dark: Bool, scale: CGFloat) -> UITraitCollection {
+        UITraitCollection { traits in
+            traits.userInterfaceStyle = dark ? .dark : .light
+            traits.displayScale = scale
+        }
+    }
+    #endif
+
     public func snapshot(
         for coordinate: CLLocationCoordinate2D,
         size: CGSize,
@@ -56,10 +66,7 @@ public actor MapSnapshotCache {
             center: coordinate, latitudinalMeters: 400, longitudinalMeters: 400)
         options.size = size
         #if os(iOS)
-        options.traitCollection = UITraitCollection { traits in
-            traits.userInterfaceStyle = dark ? .dark : .light
-            traits.displayScale = scale
-        }
+        options.traitCollection = await Self.traits(dark: dark, scale: scale)
         #elseif os(macOS)
         options.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
         #endif
