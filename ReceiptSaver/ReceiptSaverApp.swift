@@ -1,18 +1,59 @@
 import SwiftUI
-import ReceiptCore
-import ReceiptProcessing
-import ReceiptReminders
-import ReceiptArchive
+import SwiftData
 
-/// Placeholder entry point that proves the app links all four ReceiptKit
-/// modules. Task 13 replaces it with the real app wiring.
 @main
 struct ReceiptSaverApp: App {
+    static let mainWindowID = "main"
+
+    private let appModel: AppModel
+
+    init() {
+        appModel = AppModel.shared
+    }
+
     var body: some Scene {
-        WindowGroup {
-            Text("Receipt Saver")
-                .font(.title)
-                .padding()
+        WindowGroup(id: Self.mainWindowID) {
+            RootSplitView()
+                .environment(appModel)
+        }
+        .modelContainer(appModel.modelContainer)
+        .commands {
+            ReceiptCommands(appModel: appModel)
+        }
+    }
+}
+
+/// The Receipt menu on iPad and Mac. ⌘F comes from `.searchable`.
+struct ReceiptCommands: Commands {
+    let appModel: AppModel
+    @Environment(\.openWindow) private var openWindow
+
+    var body: some Commands {
+        // ⌘N is Scan Receipt, so New Window moves to ⌥⌘N.
+        CommandGroup(replacing: .newItem) {
+            Button("New Window") {
+                openWindow(id: ReceiptSaverApp.mainWindowID)
+            }
+            .keyboardShortcut("n", modifiers: [.command, .option])
+        }
+        CommandMenu("Receipt") {
+            Button("Scan Receipt") {
+                appModel.scanReceipt()
+            }
+            .keyboardShortcut("n", modifiers: .command)
+
+            Button("Import") {
+                appModel.importReceipts()
+            }
+            .keyboardShortcut("i", modifiers: .command)
+
+            Divider()
+
+            Button("Delete", role: .destructive) {
+                appModel.requestDelete(appModel.selection)
+            }
+            .keyboardShortcut(.delete, modifiers: .command)
+            .disabled(appModel.selection == nil)
         }
     }
 }

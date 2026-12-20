@@ -1,0 +1,144 @@
+import SwiftUI
+import SwiftData
+import ReceiptCore
+
+/// The receipts matching the sidebar filter and search text, grouped for display:
+/// "Return soon" first (soonest return-by first), then one section per month,
+/// newest month first. A receipt appears in exactly one section.
+struct ReceiptSections {
+    struct Month: Identifiable {
+        let start: Date
+        let receipts: [Receipt]
+        var id: Date { start }
+        var title: String { start.formatted(.dateTime.month(.wide).year()) }
+    }
+
+    let returnSoon: [Receipt]
+    let months: [Month]
+
+    var isEmpty: Bool { returnSoon.isEmpty && months.isEmpty }
+
+    /// In the Return soon sidebar view (`filter.returnableOnly`) every receipt is
+    /// returnable, so they form one list ordered by return-by and no month sections.
+    init(receipts: [Receipt], filter: ReceiptFilter, now: Date, calendar: Calendar = .current) {
+        let matching = receipts.filter { ReceiptSearch.matches($0, filter: filter, now: now) }
+        let soon = matching
+            .filter { ReturnWindow.isReturnSoon($0, now: now) }
+            .sorted { ($0.returnByDate ?? .distantFuture) < ($1.returnByDate ?? .distantFuture) }
+        returnSoon = soon
+
+        if filter.returnableOnly {
+            months = []
+            return
+        }
+        let soonIDs = Set(soon.map(\.id))
+        let rest = matching.filter { !soonIDs.contains($0.id) }
+        let grouped = Dictionary(grouping: rest) { receipt in
+            calendar.dateInterval(of: .month, for: Self.sortDate(receipt))?.start ?? Self.sortDate(receipt)
+        }
+        months = grouped
+            .map { start, receipts in
+                Month(start: start, receipts: receipts.sorted { Self.sortDate($0) > Self.sortDate($1) })
+            }
+            .sorted { $0.start > $1.start }
+    }
+
+    static func sortDate(_ receipt: Receipt) -> Date {
+        receipt.purchaseDate ?? receipt.createdAt
+    }
+}
+
+struct ReceiptListView: View {
+    @Environment(AppModel.self) private var app
+    @Query(sort: \Receipt.createdAt, order: .reverse) private var receipts: [Receipt]
+
+    var body: some View {
+        @Bindable var app = app
+        let sections = ReceiptSections(receipts: receipts, filter: app.filter, now: .now)
+
+        List(selection: $app.selection) {
+            if !sections.returnSoon.isEmpty {
+                if app.filter.returnableOnly {
+                    rows(sections.returnSoon)
+                } else {
+                    Section("Return soon") {
+                        rows(sections.returnSoon)
+                    }
+                }
+            }
+            ForEach(sections.months) { month in
+                Section {
+                    rows(month.receipts)
+                } header: {
+                    Text(verbatim: month.title)
+                }
+            }
+        }
+        .overlay {
+            if sections.isEmpty {
+                emptyState
+            }
+        }
+        .searchable(text: $app.filter.text, prompt: Text("Search store, item, amount"))
+        .navigationTitle(SidebarItem(filter: app.filter).title)
+        .toolbar {
+            ToolbarItem(placement: .primaryAction) {
+                Button {
+                    app.scanReceipt()
+                } label: {
+                    Label("Scan Receipt", systemImage: "doc.viewfinder")
+                }
+                .accessibilityLabel(Text("Scan Receipt"))
+            }
+            ToolbarItem(placement: .secondaryAction) {
+                Button {
+                    app.importReceipts()
+                } label: {
+                    Label("Import", systemImage: "square.and.arrow.down")
+                }
+                .accessibilityLabel(Text("Import"))
+            }
+        }
+    }
+
+    private func rows(_ receipts: [Receipt]) -> some View {
+        ForEach(receipts, id: \.id) { receipt in
+            ReceiptRow(receipt: receipt, thumbnailURL: app.imageStore.thumbnailURL(for: receipt.id))
+                .tag(receipt.id)
+                .contextMenu {
+                    Button("Delete", systemImage: "trash", role: .destructive) {
+                        app.requestDelete(receipt.id)
+                    }
+                }
+        }
+    }
+
+    @ViewBuilder
+    private var emptyState: some View {
+        if !app.filter.text.trimmingCharacters(in: .whitespaces).isEmpty {
+            ContentUnavailableView.search(text: app.filter.text)
+        } else if receipts.isEmpty {
+            ContentUnavailableView {
+                Label("No Receipts", systemImage: "doc.text.magnifyingglass")
+            } description: {
+                Text("Scan or import a receipt to get started.")
+            }
+        } else {
+            ContentUnavailableView {
+                Label("No Receipts Here", systemImage: "tray")
+            } description: {
+                Text("No receipts match this view.")
+            }
+        }
+    }
+}
+
+#if DEBUG
+#Preview("List with sample data") {
+    NavigationStack {
+        ReceiptListView()
+    }
+    .environment(SampleData.appModel)
+    .modelContainer(SampleData.appModel.modelContainer)
+}
+#endif

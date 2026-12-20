@@ -1,7 +1,105 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "All" : {
 
+    },
+    "Cancel" : {
+
+    },
+    "Choose a receipt to see its details." : {
+
+    },
+    "Delete" : {
+
+    },
+    "Delete Receipt" : {
+
+    },
+    "Delete this receipt?" : {
+
+    },
+    "Import" : {
+
+    },
+    "It may have been deleted." : {
+
+    },
+    "Last day" : {
+
+    },
+    "Mine" : {
+
+    },
+    "Needs review" : {
+
+    },
+    "New Window" : {
+
+    },
+    "No Receipt Selected" : {
+
+    },
+    "No Receipts" : {
+
+    },
+    "No Receipts Here" : {
+
+    },
+    "No receipts match this view." : {
+
+    },
+    "OK" : {
+
+    },
+    "Receipt" : {
+
+    },
+    "Receipt Not Found" : {
+
+    },
+    "Receipt Saver" : {
+
+    },
+    "Receipt Saver couldn't open its storage. Receipts you add now won't be kept after you quit." : {
+
+    },
+    "Return in ^[%lld day](inflect: true)" : {
+
+    },
+    "Return soon" : {
+
+    },
+    "Review" : {
+
+    },
+    "Scan or import a receipt to get started." : {
+
+    },
+    "Scan Receipt" : {
+
+    },
+    "Search store, item, amount" : {
+
+    },
+    "Something Went Wrong" : {
+
+    },
+    "Tag %@" : {
+
+    },
+    "Tags" : {
+
+    },
+    "The receipt and its images will be removed from this device." : {
+
+    },
+    "The receipt couldn't be deleted." : {
+
+    },
+    "The receipt couldn't be saved." : {
+
+    }
   },
   "version" : "1.0"
 }
