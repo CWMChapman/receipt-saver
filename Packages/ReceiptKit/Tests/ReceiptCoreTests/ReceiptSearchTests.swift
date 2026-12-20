@@ -49,6 +49,11 @@ import Testing
         #expect(!matches(r, "421"))
     }
 
+    @Test func amountRejectsTrailingGarbage() {
+        #expect(!matches(receipt(total: Decimal(string: "42.00")!), "42x"))
+        #expect(!matches(receipt(total: Decimal(string: "42.18")!), "42.18abc"))
+    }
+
     @Test func multipleWordsAllMustMatch() {
         let a = receipt(merchant: "Target", tags: ["HSA"])
         let b = receipt(merchant: "Target")

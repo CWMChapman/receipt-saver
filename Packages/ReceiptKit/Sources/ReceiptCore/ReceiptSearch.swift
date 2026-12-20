@@ -28,16 +28,10 @@ public enum ReceiptSearch {
            !receipt.tagNames.contains(where: { $0.caseInsensitiveCompare(tag) == .orderedSame }) {
             return false
         }
-        if filter.returnableOnly && !isReturnable(receipt, now: now) { return false }
+        if filter.returnableOnly && !ReturnWindow.isReturnSoon(receipt, now: now) { return false }
 
         let tokens = filter.text.split(whereSeparator: \.isWhitespace).map(String.init)
         return tokens.allSatisfy { matches(token: $0, receipt: receipt) }
-    }
-
-    // TODO(Task 5): replace with ReturnWindow.isReturnSoon (same rule).
-    private static func isReturnable(_ receipt: Receipt, now: Date) -> Bool {
-        guard receipt.returnStatus == .open, let by = receipt.returnByDate else { return false }
-        return by >= Calendar.current.startOfDay(for: now)
     }
 
     private static func matches(token: String, receipt: Receipt) -> Bool {
@@ -52,6 +46,10 @@ public enum ReceiptSearch {
         guard let total else { return false }
         let cleaned = token.replacingOccurrences(of: "$", with: "").replacingOccurrences(of: ",", with: "")
         guard !cleaned.isEmpty else { return false }
+        // The whole token must be a number: digits with at most one ".".
+        guard cleaned.allSatisfy({ $0.isASCIIDigit || $0 == "." }),
+              cleaned.filter({ $0 == "." }).count <= 1,
+              cleaned.contains(where: \.isASCIIDigit) else { return false }
         if let value = Decimal(string: cleaned, locale: Locale(identifier: "en_US_POSIX")), value == total {
             return true
         }
