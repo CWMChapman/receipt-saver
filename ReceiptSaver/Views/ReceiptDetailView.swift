@@ -59,7 +59,7 @@ private struct ReceiptDetailContent: View {
                 ReceiptPagesView(pageURLs: pageURLs(receipt))
                     .containerRelativeFrame(.vertical) { length, _ in length * 0.55 }
                 header(receipt)
-                ReturnSection(receipt: receipt)
+                ReturnSection(receiptID: receipt.id)
                 if !receipt.barcodes.isEmpty {
                     Button {
                         isShowingBarcode = true
@@ -89,11 +89,11 @@ private struct ReceiptDetailContent: View {
         }
         #if os(iOS)
         .fullScreenCover(isPresented: $isShowingBarcode) {
-            BarcodeFullScreenView(receipt: receipt)
+            BarcodeFullScreenView(receiptID: receipt.id)
         }
         #else
         .sheet(isPresented: $isShowingBarcode) {
-            BarcodeFullScreenView(receipt: receipt)
+            BarcodeFullScreenView(receiptID: receipt.id)
                 .frame(minWidth: 480, minHeight: 420)
         }
         #endif
@@ -160,12 +160,19 @@ private struct ReceiptDetailContent: View {
         ToolbarItem(placement: .primaryAction) {
             Menu {
                 ShareLink(
-                    item: ReceiptPDF(pageURLs: pageURLs(receipt), fileName: shareFileName(receipt)),
-                    preview: SharePreview(Text(verbatim: shareFileName(receipt)))
+                    item: ReceiptPDF(receipt: receipt, imageStore: app.imageStore),
+                    preview: SharePreview(Text(verbatim: ReceiptPDF.fileName(for: receipt)))
                 ) {
                     Label("Share PDF", systemImage: "square.and.arrow.up")
                 }
                 .disabled(receipt.pageFileNames.isEmpty)
+                Button {
+                    app.enqueueProcessing(receipt.id)
+                } label: {
+                    Label("Read Receipt Again", systemImage: "text.viewfinder")
+                }
+                .disabled(receipt.pageFileNames.isEmpty)
+                .accessibilityHint("Reads the store, date, total, barcodes and address from the photos again. Details you edited are kept.")
                 // "Move to…" stays hidden until Family exists (phase 5).
                 Divider()
                 Button(role: .destructive) {
@@ -184,17 +191,6 @@ private struct ReceiptDetailContent: View {
 
     private func pageURLs(_ receipt: Receipt) -> [URL] {
         receipt.pageFileNames.map { app.imageStore.url(for: $0, receipt: receipt.id) }
-    }
-
-    /// e.g. "Target 2026-12-18", or "Receipt" when nothing is known. Slashes and colons are
-    /// removed so it's a valid file name.
-    private func shareFileName(_ receipt: Receipt) -> String {
-        var parts: [String] = []
-        if let name = receipt.merchantName, !name.isEmpty { parts.append(name) }
-        if let date = receipt.purchaseDate { parts.append(date.formatted(.iso8601.year().month().day())) }
-        if parts.isEmpty { parts.append(String(localized: "Receipt")) }
-        return parts.joined(separator: " ")
-            .components(separatedBy: CharacterSet(charactersIn: "/:\\")).joined(separator: "-")
     }
 
     private func markReviewed(_ id: UUID) {

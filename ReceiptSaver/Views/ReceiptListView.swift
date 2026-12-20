@@ -105,6 +105,8 @@ struct ReceiptListView: View {
         ForEach(receipts, id: \.id) { receipt in
             ReceiptRow(receipt: receipt, thumbnailURL: app.imageStore.thumbnailURL(for: receipt.id))
                 .tag(receipt.id)
+                // Drag a receipt out (iPad, Mac) as its PDF; written only when dropped.
+                .draggable(ReceiptPDF(receipt: receipt, imageStore: app.imageStore))
                 .contextMenu {
                     Button("Delete", systemImage: "trash", role: .destructive) {
                         window.requestDelete(receipt.id)

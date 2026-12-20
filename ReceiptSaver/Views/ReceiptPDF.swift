@@ -3,9 +3,10 @@ import CoreTransferable
 import Foundation
 import ImageIO
 import UniformTypeIdentifiers
+import ReceiptCore
 
-/// A receipt's pages as one PDF, for `ShareLink`. The file is written to the temporary
-/// directory only when the user actually shares.
+/// A receipt's pages as one PDF, for `ShareLink` and for dragging a receipt out of the list.
+/// The file is written to the temporary directory only when the user actually shares or drops.
 nonisolated struct ReceiptPDF: Transferable {
     /// Page image files, in order.
     let pageURLs: [URL]
@@ -53,5 +54,27 @@ nonisolated struct ReceiptPDF: Transferable {
             throw PDFError.noPages
         }
         return url
+    }
+}
+
+extension ReceiptPDF {
+    /// The receipt's pages, named by `fileName(for:)`.
+    @MainActor
+    init(receipt: Receipt, imageStore: ImageStore) {
+        self.init(
+            pageURLs: receipt.pageFileNames.map { imageStore.url(for: $0, receipt: receipt.id) },
+            fileName: Self.fileName(for: receipt))
+    }
+
+    /// e.g. "Target 2026-12-18", or "Receipt" when nothing is known. Slashes, colons and
+    /// backslashes are replaced so it's a valid file name.
+    @MainActor
+    static func fileName(for receipt: Receipt) -> String {
+        var parts: [String] = []
+        if let name = receipt.merchantName, !name.isEmpty { parts.append(name) }
+        if let date = receipt.purchaseDate { parts.append(date.formatted(.iso8601.year().month().day())) }
+        if parts.isEmpty { parts.append(String(localized: "Receipt")) }
+        return parts.joined(separator: " ")
+            .components(separatedBy: CharacterSet(charactersIn: "/:\\")).joined(separator: "-")
     }
 }

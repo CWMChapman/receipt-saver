@@ -107,6 +107,9 @@
     "Close Barcode" : {
 
     },
+    "Couldn't import: %lld. Check that the folder is fully downloaded, then import it again." : {
+
+    },
     "Data" : {
 
     },
@@ -245,6 +248,9 @@
     "Mine is the only collection for now." : {
 
     },
+    "Missing images restored: %lld" : {
+
+    },
     "More" : {
 
     },
@@ -343,6 +349,12 @@
 
     },
     "Purchase Date" : {
+
+    },
+    "Read Receipt Again" : {
+
+    },
+    "Reads the store, date, total, barcodes and address from the photos again. Details you edited are kept." : {
 
     },
     "Receipt" : {

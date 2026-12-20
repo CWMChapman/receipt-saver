@@ -1,4 +1,5 @@
 import SwiftUI
+import SwiftData
 import CoreGraphics
 import OSLog
 import ReceiptCore
@@ -7,19 +8,23 @@ import ReceiptProcessing
 /// The receipt's barcode, large and black on white for a cashier's scanner, with the screen
 /// at full brightness (iPhone and iPad). With several codes it starts on the preferred one
 /// and lets the user swipe between them and choose which one shows first next time.
+/// Reads the receipt by id with `@Query`: if it is deleted while showing (e.g. in another
+/// window), the view closes instead of reading a deleted model.
 struct BarcodeFullScreenView: View {
-    let receipt: Receipt
+    let receiptID: UUID
 
     @Environment(AppModel.self) private var app
     @Environment(\.dismiss) private var dismiss
-    @State private var current: Int
+    @Query private var matches: [Receipt]
+    /// The code showing; nil until the user moves, meaning the preferred one.
+    @State private var chosen: Int?
     @State private var errorMessage: String?
 
     private static let logger = Logger(subsystem: "ReceiptSaver", category: "Barcode")
 
-    init(receipt: Receipt) {
-        self.receipt = receipt
-        _current = State(initialValue: Self.preferredIndex(of: receipt) ?? 0)
+    init(receiptID: UUID) {
+        self.receiptID = receiptID
+        _matches = Query(filter: #Predicate<Receipt> { $0.id == receiptID })
     }
 
     /// The user's choice if still valid, else the best guess.
@@ -30,7 +35,17 @@ struct BarcodeFullScreenView: View {
         return Barcodes.preferredIndex(receipt.barcodes)
     }
 
-    private var codes: [DetectedBarcode] { receipt.barcodes }
+    private var receipt: Receipt? { matches.first }
+    private var codes: [DetectedBarcode] { receipt?.barcodes ?? [] }
+
+    private var current: Int {
+        get { chosen ?? receipt.flatMap(Self.preferredIndex(of:)) ?? 0 }
+        nonmutating set { chosen = newValue }
+    }
+
+    private var currentBinding: Binding<Int> {
+        Binding(get: { current }, set: { current = $0 })
+    }
 
     var body: some View {
         VStack(spacing: 16) {
@@ -40,7 +55,9 @@ struct BarcodeFullScreenView: View {
                     .font(.headline)
                     .accessibilityLabel("Close Barcode")
             }
-            if codes.isEmpty {
+            if receipt == nil {
+                Spacer() // Deleted; closing (below).
+            } else if codes.isEmpty {
                 ContentUnavailableView("No Barcode", systemImage: "barcode",
                                        description: Text("This receipt has no barcode."))
             } else {
@@ -57,6 +74,9 @@ struct BarcodeFullScreenView: View {
         .onChange(of: codes.count) { _, count in
             if !codes.indices.contains(current) { current = max(0, count - 1) }
         }
+        .onChange(of: matches.isEmpty) { _, isGone in
+            if isGone { dismiss() }
+        }
         .alert(
             "Something Went Wrong",
             isPresented: Binding(get: { errorMessage != nil }, set: { if !$0 { errorMessage = nil } }),
@@ -71,7 +91,7 @@ struct BarcodeFullScreenView: View {
     @ViewBuilder
     private var pager: some View {
         #if os(iOS)
-        TabView(selection: $current) {
+        TabView(selection: currentBinding) {
             ForEach(codes.indices, id: \.self) { index in
                 BarcodeCard(code: codes[index], pageURL: pageURL(for: codes[index]))
                     .tag(index)
@@ -109,7 +129,7 @@ struct BarcodeFullScreenView: View {
 
     @ViewBuilder
     private var footer: some View {
-        if codes.count > 1, codes.indices.contains(current) {
+        if codes.count > 1, codes.indices.contains(current), let receipt {
             if current == Self.preferredIndex(of: receipt) {
                 Label("Shown First", systemImage: "checkmark.circle.fill")
                     .foregroundStyle(.secondary)
@@ -123,16 +143,18 @@ struct BarcodeFullScreenView: View {
     }
 
     private func pageURL(for code: DetectedBarcode) -> URL? {
-        guard receipt.pageFileNames.indices.contains(code.pageIndex) else { return nil }
-        return app.imageStore.url(for: receipt.pageFileNames[code.pageIndex], receipt: receipt.id)
+        guard let receipt, receipt.pageFileNames.indices.contains(code.pageIndex) else { return nil }
+        return app.imageStore.url(for: receipt.pageFileNames[code.pageIndex], receipt: receiptID)
     }
 
     private func usePreferred(_ index: Int) {
         let store = app.store
-        let id = receipt.id
+        let id = receiptID
         Task {
             do {
                 try await store.setPreferredBarcode(index: index, on: id)
+            } catch ReceiptStoreError.notFound {
+                return // Deleted meanwhile; the view is closing.
             } catch {
                 Self.logger.error("setPreferredBarcode failed: \(error, privacy: .public)")
                 errorMessage = String(localized: "The barcode choice couldn't be saved.")

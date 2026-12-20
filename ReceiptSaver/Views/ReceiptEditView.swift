@@ -160,7 +160,7 @@ struct ReceiptEditView: View {
         var edits = FieldEdits()
 
         if fields.totalText != original.totalText {
-            switch ReceiptEditLogic.parseTotal(fields.totalText, currencyCode: currencyCode, locale: .current) {
+            switch ReceiptEditLogic.parseTotal(fields.totalText) {
             case .invalid: return nil
             case .value(let total): edits.total = .some(total)
             }
@@ -180,6 +180,7 @@ struct ReceiptEditView: View {
         switch ReceiptEditLogic.locationDecision(address: address, addressChanged: addressChanged, outcome: outcome) {
         case .keep: break
         case .clear: edits.location = .some(nil)
+        case .clearForRetry: edits.clearLocationForLookup = true
         case .set(let latitude, let longitude):
             edits.location = .some(FieldEdits.Coordinate(latitude: latitude, longitude: longitude))
         }
