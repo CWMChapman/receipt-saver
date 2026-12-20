@@ -1,0 +1,353 @@
+import SwiftUI
+import UniformTypeIdentifiers
+import ReceiptArchive
+import ReceiptCore
+#if os(macOS)
+import AppKit
+#endif
+
+/// App settings: default collection, reminder lead time, tags, export and import.
+/// The Mac shows it in the Settings window (⌘,); iPhone and iPad in `SettingsSheet`.
+/// Errors are shown here rather than through `AppModel.lastError`, because on the Mac the
+/// main window's alert only appears while that window is key.
+struct SettingsView: View {
+    @Environment(AppModel.self) private var app
+
+    @AppStorage("defaultCollection") private var defaultCollection = CollectionID.personal.rawValue
+    @AppStorage(AppModel.reminderLeadDaysKey) private var leadDays = AppModel.defaultReminderLeadDays
+
+    // Tags
+    @State private var newTagName = ""
+    @State private var newTagProblem: String?
+    @State private var tagBeingRenamed: TagPreference?
+    @State private var renameText = ""
+    @State private var tagDeletion: TagDeletion?
+
+    // Data
+    @State private var folderAction: FolderAction?
+    @State private var isPickingFolder = false
+    @State private var runningAction: FolderAction?
+    @State private var exportedFolder: URL?
+    @State private var importSummary: ImportSummary?
+
+    @State private var errorMessage: String?
+
+    private struct TagDeletion: Identifiable {
+        var name: String
+        var receiptCount: Int
+        var id: String { name }
+    }
+
+    private enum FolderAction {
+        case export, `import`
+    }
+
+    var body: some View {
+        Form {
+            collectionSection
+            remindersSection
+            tagsSection
+            dataSection
+        }
+        .formStyle(.grouped)
+        .onChange(of: leadDays) { app.reminderLeadDaysChanged() }
+        .fileImporter(isPresented: $isPickingFolder, allowedContentTypes: [.folder]) { result in
+            guard let action = folderAction else { return }
+            folderAction = nil
+            switch result {
+            case .success(let url):
+                Task { await run(action, with: url) }
+            case .failure:
+                errorMessage = String(localized: "The folder couldn't be opened.")
+            }
+        }
+        .alert("Rename Tag", isPresented: isPresent($tagBeingRenamed), presenting: tagBeingRenamed) { tag in
+            TextField("Name", text: $renameText)
+                .accessibilityLabel("New tag name")
+            Button("Rename") {
+                Task { await rename(tag) }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: { tag in
+            Text("Every receipt tagged “\(tag.name)” will use the new name.")
+        }
+        .confirmationDialog(
+            deletionTitle, isPresented: isPresent($tagDeletion), titleVisibility: .visible,
+            presenting: tagDeletion
+        ) { deletion in
+            Button("Delete Tag", role: .destructive) {
+                Task { await delete(deletion.name) }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: { deletion in
+            if deletion.receiptCount == 0 {
+                Text("No receipts have this tag.")
+            } else {
+                Text("It will be removed from ^[\(deletion.receiptCount) receipt](inflect: true). The receipts themselves are kept.")
+            }
+        }
+        .alert("Import Complete", isPresented: isPresent($importSummary), presenting: importSummary) { _ in
+            Button("OK", role: .cancel) {}
+        } message: { summary in
+            Text("Added: \(summary.added)\nUpdated: \(summary.updated)\nAlready up to date: \(summary.skipped)")
+        }
+        .alert("Something Went Wrong", isPresented: isPresent($errorMessage), presenting: errorMessage) { _ in
+            Button("OK", role: .cancel) {}
+        } message: { message in
+            Text(message)
+        }
+    }
+
+    // MARK: - Sections
+
+    private var collectionSection: some View {
+        Section {
+            // Only Mine in phase 1; Family is reserved.
+            Picker("New Receipts Go To", selection: $defaultCollection) {
+                Text("Mine").tag(CollectionID.personal.rawValue)
+            }
+            .accessibilityLabel("Default collection")
+        } header: {
+            Text("Default Collection")
+        } footer: {
+            Text("Mine is the only collection for now.")
+        }
+    }
+
+    private var remindersSection: some View {
+        Section {
+            Stepper(value: $leadDays, in: 0...14) {
+                LabeledContent("Remind Me") {
+                    Text(leadDaysDescription)
+                }
+            }
+            .accessibilityLabel("Reminder lead time")
+            .accessibilityValue(Text(leadDaysDescription))
+        } header: {
+            Text("Reminders")
+        } footer: {
+            Text("Reminders come at 9 AM. There's always one on the return-by day itself.")
+        }
+    }
+
+    private var leadDaysDescription: AttributedString {
+        leadDays == 0
+            ? AttributedString(localized: "Only on the day")
+            : AttributedString(localized: "^[\(leadDays) day](inflect: true) before")
+    }
+
+    private var tagsSection: some View {
+        Section {
+            ForEach(app.tags.tags, id: \.name) { tag in
+                tagRow(tag)
+            }
+            HStack {
+                TextField("New Tag", text: $newTagName)
+                    .accessibilityLabel("New tag name")
+                    .onSubmit(addTag)
+                    .onChange(of: newTagName) { newTagProblem = nil }
+                Button("Add", action: addTag)
+                    .buttonStyle(.borderless)
+                    .disabled(newTagName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .accessibilityLabel("Add tag")
+            }
+            if let newTagProblem {
+                Text(newTagProblem)
+                    .font(.footnote)
+                    .foregroundStyle(.red)
+            }
+        } header: {
+            Text("Tags")
+        } footer: {
+            Text("Renaming or deleting a tag changes it on every receipt.")
+        }
+    }
+
+    private func tagRow(_ tag: TagPreference) -> some View {
+        HStack {
+            Label {
+                Text(verbatim: tag.name)
+            } icon: {
+                Image(systemName: "tag")
+                    .foregroundStyle(Color(tagColorName: tag.colorName))
+            }
+            .accessibilityLabel(Text("Tag \(tag.name)"))
+            Spacer()
+            Button {
+                renameText = tag.name
+                tagBeingRenamed = tag
+            } label: {
+                Label("Rename", systemImage: "pencil")
+                    .labelStyle(.iconOnly)
+            }
+            .accessibilityLabel(Text("Rename \(tag.name)"))
+            Button(role: .destructive) {
+                Task { await requestDelete(tag.name) }
+            } label: {
+                Label("Delete", systemImage: "trash")
+                    .labelStyle(.iconOnly)
+            }
+            .accessibilityLabel(Text("Delete \(tag.name)"))
+        }
+        // Borderless, so tapping the row on iOS doesn't trigger both buttons.
+        .buttonStyle(.borderless)
+    }
+
+    private var dataSection: some View {
+        Section {
+            Button {
+                pickFolder(for: .export)
+            } label: {
+                Label("Export All Receipts…", systemImage: "square.and.arrow.up")
+            }
+            .accessibilityLabel("Export all receipts")
+            Button {
+                pickFolder(for: .import)
+            } label: {
+                Label("Import Receipts…", systemImage: "square.and.arrow.down")
+            }
+            .accessibilityLabel("Import receipts")
+            if let runningAction {
+                HStack {
+                    ProgressView()
+                    Text(runningAction == .export ? "Exporting…" : "Importing…")
+                }
+                .accessibilityElement(children: .combine)
+            } else if let exportedFolder {
+                exportResult(exportedFolder)
+            }
+        } header: {
+            Text("Data")
+        } footer: {
+            Text("Export saves every receipt, its images and a spreadsheet in a new folder inside the folder you choose, such as one in iCloud Drive. Import reads such a folder back; a receipt you already have is replaced only by a newer copy.")
+        }
+        .disabled(runningAction != nil)
+    }
+
+    private func exportResult(_ folder: URL) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("Exported to “\(folder.lastPathComponent)”.")
+            #if os(macOS)
+            Button("Show in Finder") {
+                NSWorkspace.shared.activateFileViewerSelecting([folder])
+            }
+            .accessibilityLabel("Show the export in Finder")
+            #endif
+        }
+    }
+
+    private var deletionTitle: Text {
+        if let tagDeletion {
+            Text("Delete the tag “\(tagDeletion.name)”?")
+        } else {
+            Text("Delete Tag")
+        }
+    }
+
+    // MARK: - Actions
+
+    private func addTag() {
+        let name = newTagName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty else { return }
+        if let problem = app.tagNameProblem(name) {
+            newTagProblem = problem
+            return
+        }
+        let colors = TagChipsView.newTagColors
+        app.tags.add(TagPreference(name: name, colorName: colors[app.tags.tags.count % colors.count]))
+        newTagName = ""
+        newTagProblem = nil
+    }
+
+    private func rename(_ tag: TagPreference) async {
+        if let problem = app.tagNameProblem(renameText, renaming: tag.name) {
+            errorMessage = problem
+            return
+        }
+        do {
+            try await app.renameTag(tag.name, to: renameText)
+        } catch {
+            errorMessage = String(localized: "The tag couldn't be renamed.")
+        }
+    }
+
+    private func requestDelete(_ name: String) async {
+        do {
+            tagDeletion = TagDeletion(name: name, receiptCount: try await app.receiptCount(taggedWith: name))
+        } catch {
+            errorMessage = String(localized: "The tag couldn't be deleted.")
+        }
+    }
+
+    private func delete(_ name: String) async {
+        do {
+            try await app.removeTag(name)
+        } catch {
+            errorMessage = String(localized: "The tag couldn't be deleted.")
+        }
+    }
+
+    private func pickFolder(for action: FolderAction) {
+        folderAction = action
+        isPickingFolder = true
+    }
+
+    private func run(_ action: FolderAction, with folder: URL) async {
+        runningAction = action
+        exportedFolder = nil
+        defer { runningAction = nil }
+        switch action {
+        case .export:
+            do {
+                exportedFolder = try await app.exportAll(to: folder)
+            } catch {
+                errorMessage = String(localized: "The receipts couldn't be exported.")
+            }
+        case .import:
+            do {
+                importSummary = try await app.importArchive(at: folder)
+            } catch let error as ArchiveError {
+                errorMessage = Self.message(for: error)
+            } catch {
+                errorMessage = String(localized: "The receipts couldn't be imported.")
+            }
+        }
+    }
+
+    private static func message(for error: ArchiveError) -> String {
+        switch error {
+        case .missingManifest:
+            String(localized: "That folder isn't a Receipt Saver export. Choose the folder named “ReceiptSaver Export” followed by a date.")
+        case .unsupportedVersion:
+            String(localized: "That export was made by a newer version of Receipt Saver. Update the app, then try again.")
+        case .unreadableManifest:
+            String(localized: "The export couldn't be read. It may be damaged or incomplete.")
+        }
+    }
+
+    /// A Bool binding that is true while `value` is set and clears it when set to false.
+    private func isPresent<T>(_ value: Binding<T?>) -> Binding<Bool> {
+        Binding(get: { value.wrappedValue != nil }, set: { if !$0 { value.wrappedValue = nil } })
+    }
+}
+
+#if os(iOS)
+/// Settings as a sheet from the sidebar toolbar on iPhone and iPad.
+struct SettingsSheet: View {
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            SettingsView()
+                .navigationTitle("Settings")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("Done") { dismiss() }
+                            .accessibilityLabel("Done")
+                    }
+                }
+        }
+    }
+}
+#endif

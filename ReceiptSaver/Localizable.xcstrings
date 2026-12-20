@@ -14,6 +14,9 @@
     "^[%lld day](inflect: true)" : {
 
     },
+    "^[%lld day](inflect: true) before" : {
+
+    },
     "^[%lld day](inflect: true) left" : {
 
     },
@@ -33,10 +36,16 @@
     "A date you set here isn't changed by the store's return window. Turn it off to stop tracking a return." : {
 
     },
+    "A tag named “%@” already exists." : {
+
+    },
     "Add" : {
 
     },
     "Add a note" : {
+
+    },
+    "Add tag" : {
 
     },
     "Add Tag" : {
@@ -47,6 +56,16 @@
     },
     "Add the store name to set a return window." : {
 
+    },
+    "Added: %lld\nUpdated: %lld\nAlready up to date: %lld" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Added: %1$lld\nUpdated: %2$lld\nAlready up to date: %3$lld"
+          }
+        }
+      }
     },
     "Address" : {
 
@@ -88,13 +107,31 @@
     "Close Barcode" : {
 
     },
+    "Data" : {
+
+    },
     "Date" : {
+
+    },
+    "Default collection" : {
+
+    },
+    "Default Collection" : {
 
     },
     "Delete" : {
 
     },
+    "Delete %@" : {
+
+    },
     "Delete Receipt" : {
+
+    },
+    "Delete Tag" : {
+
+    },
+    "Delete the tag “%@”?" : {
 
     },
     "Delete this receipt?" : {
@@ -112,7 +149,28 @@
     "Edit Receipt" : {
 
     },
+    "Enter a name for the tag." : {
+
+    },
     "Enter the total as an amount, like 12.34." : {
+
+    },
+    "Every receipt tagged “%@” will use the new name." : {
+
+    },
+    "Export all receipts" : {
+
+    },
+    "Export All Receipts…" : {
+
+    },
+    "Export saves every receipt, its images and a spreadsheet in a new folder inside the folder you choose, such as one in iCloud Drive. Import reads such a folder back; a receipt you already have is replaced only by a newer copy." : {
+
+    },
+    "Exported to “%@”." : {
+
+    },
+    "Exporting…" : {
 
     },
     "Family" : {
@@ -124,7 +182,22 @@
     "Import" : {
 
     },
+    "Import Complete" : {
+
+    },
+    "Import receipts" : {
+
+    },
+    "Import Receipts…" : {
+
+    },
+    "Importing…" : {
+
+    },
     "It may have been deleted." : {
+
+    },
+    "It will be removed from ^[%lld receipt](inflect: true). The receipts themselves are kept." : {
 
     },
     "Kept" : {
@@ -169,16 +242,28 @@
     "Mine" : {
 
     },
+    "Mine is the only collection for now." : {
+
+    },
     "More" : {
 
     },
     "More Actions" : {
 
     },
+    "Name" : {
+
+    },
     "Needs review" : {
 
     },
+    "New Receipts Go To" : {
+
+    },
     "New Tag" : {
+
+    },
+    "New tag name" : {
 
     },
     "New Tag…" : {
@@ -205,6 +290,9 @@
     "No Receipts" : {
 
     },
+    "No receipts have this tag." : {
+
+    },
     "No Receipts Here" : {
 
     },
@@ -218,6 +306,9 @@
 
     },
     "OK" : {
+
+    },
+    "Only on the day" : {
 
     },
     "Only the first %lld pages were imported." : {
@@ -276,7 +367,31 @@
     "Receipt Saver couldn't open its storage. Receipts you add now won't be kept after you quit." : {
 
     },
+    "Remind Me" : {
+
+    },
+    "Reminder lead time" : {
+
+    },
+    "Reminders" : {
+
+    },
+    "Reminders come at 9 AM. There's always one on the return-by day itself." : {
+
+    },
     "Remove tag %@" : {
+
+    },
+    "Rename" : {
+
+    },
+    "Rename %@" : {
+
+    },
+    "Rename Tag" : {
+
+    },
+    "Renaming or deleting a tag changes it on every receipt." : {
 
     },
     "Return" : {
@@ -340,13 +455,22 @@
     "Sets how many days this store allows for returns" : {
 
     },
+    "Settings" : {
+
+    },
     "Share PDF" : {
 
     },
     "Show Barcode" : {
 
     },
+    "Show in Finder" : {
+
+    },
     "Show the cashier the number below." : {
+
+    },
+    "Show the export in Finder" : {
 
     },
     "Shown First" : {
@@ -379,10 +503,22 @@
     "Tags" : {
 
     },
+    "That export was made by a newer version of Receipt Saver. Update the app, then try again." : {
+
+    },
+    "That folder isn't a Receipt Saver export. Choose the folder named “ReceiptSaver Export” followed by a date." : {
+
+    },
     "The barcode choice couldn't be saved." : {
 
     },
+    "The export couldn't be read. It may be damaged or incomplete." : {
+
+    },
     "The files couldn't be opened." : {
+
+    },
+    "The folder couldn't be opened." : {
 
     },
     "The note couldn't be saved." : {
@@ -398,6 +534,12 @@
 
     },
     "The receipt couldn't be updated." : {
+
+    },
+    "The receipts couldn't be exported." : {
+
+    },
+    "The receipts couldn't be imported." : {
 
     },
     "The return status couldn't be saved." : {
@@ -416,6 +558,12 @@
 
     },
     "The store, date and total were read automatically and may be wrong." : {
+
+    },
+    "The tag couldn't be deleted." : {
+
+    },
+    "The tag couldn't be renamed." : {
 
     },
     "The tag is added to this receipt and to your tag list." : {

@@ -1,5 +1,6 @@
 import SwiftUI
 import SwiftData
+import ReceiptCore
 
 /// One window: sidebar / list / detail. On compact widths it collapses to a navigation stack.
 /// Owns this window's `WindowState` and hands it to the Receipt menu while focused.
@@ -37,6 +38,9 @@ struct RootSplitView: View {
         .onChange(of: app.requestedSelection) { consumeRequests() }
         .onChange(of: app.scanRequested) { consumeRequests() }
         .onChange(of: app.importRequested) { consumeRequests() }
+        .onChange(of: app.tags.tags) { old, new in
+            window.tagLibraryChanged(from: old, to: new)
+        }
         .confirmationDialog(
             "Delete this receipt?",
             isPresented: Binding(

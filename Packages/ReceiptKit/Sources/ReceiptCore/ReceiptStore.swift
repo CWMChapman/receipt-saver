@@ -9,6 +9,8 @@ public enum ReceiptStoreError: Error, Equatable, Sendable {
     case noMerchant
     /// Return windows are zero or more days.
     case invalidWindowDays
+    /// A tag name can't be empty or only whitespace.
+    case invalidTagName
 }
 
 /// What importing one archived record did.
@@ -177,6 +179,53 @@ public actor ReceiptStore: ModelActor {
 
     public func markReviewed(_ id: UUID) async throws {
         try update(id) { $0.needsReview = false }
+    }
+
+    // MARK: - Tags
+
+    /// Renames a tag on every receipt, in every collection. `old` matches ignoring case,
+    /// like the tag filter and `TagLibrary`; `new` is trimmed. A receipt that already has
+    /// `new` (ignoring case) keeps one copy, at its first position. Bumps `modifiedAt` only
+    /// on receipts it changed. A no-op if `old == new`; throws `invalidTagName` if `new`
+    /// is empty or whitespace, without changing anything.
+    public func renameTag(_ old: String, to new: String) async throws {
+        let newName = new.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !newName.isEmpty else { throw ReceiptStoreError.invalidTagName }
+        guard old != newName else { return }
+        try rewriteTags(matching: old) { _ in newName }
+    }
+
+    /// Removes a tag (matched ignoring case) from every receipt, in every collection.
+    /// Bumps `modifiedAt` only on receipts it changed.
+    public func removeTag(_ name: String) async throws {
+        try rewriteTags(matching: name) { _ in nil }
+    }
+
+    /// For every receipt carrying `name` (ignoring case), replaces each matching entry with
+    /// `replacement(match)` or drops it when that is nil, then removes duplicates (ignoring
+    /// case, first one kept). Saves once.
+    private func rewriteTags(matching name: String, replacement: (String) -> String?) throws {
+        let key = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !key.isEmpty else { return }
+        func matches(_ tag: String) -> Bool { tag.caseInsensitiveCompare(key) == .orderedSame }
+        let now = Date.now
+        var changed = false
+        for receipt in try modelContext.fetch(FetchDescriptor<Receipt>())
+        where receipt.tagNames.contains(where: matches) {
+            var result: [String] = []
+            for tag in receipt.tagNames {
+                guard let kept = matches(tag) ? replacement(tag) : tag else { continue }
+                if !result.contains(where: { $0.caseInsensitiveCompare(kept) == .orderedSame }) {
+                    result.append(kept)
+                }
+            }
+            if result != receipt.tagNames {
+                receipt.tagNames = result
+                receipt.modifiedAt = now
+                changed = true
+            }
+        }
+        if changed { try save() }
     }
 
     // MARK: - Store policies

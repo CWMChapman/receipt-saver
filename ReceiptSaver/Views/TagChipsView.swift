@@ -12,8 +12,8 @@ struct TagChipsView: View {
     @State private var isNamingNewTag = false
     @State private var newTagName = ""
 
-    /// Colors handed to new tags in turn.
-    private static let newTagColors = ["purple", "teal", "pink", "indigo", "red", "mint", "yellow", "brown"]
+    /// Colors handed to new tags in turn (also used by Settings).
+    static let newTagColors = ["purple", "teal", "pink", "indigo", "red", "mint", "yellow", "brown"]
 
     private var availableTags: [TagPreference] {
         app.tags.tags.filter { tag in

@@ -25,6 +25,13 @@ struct ReceiptSaverApp: App {
             ImportFromDevicesCommands()
             #endif
         }
+        #if os(macOS)
+        Settings {
+            SettingsView()
+                .environment(appModel)
+                .frame(minWidth: 460)
+        }
+        #endif
     }
 }
 

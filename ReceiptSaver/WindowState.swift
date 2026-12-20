@@ -60,6 +60,26 @@ final class WindowState {
         }
     }
 
+    /// After a tag was renamed or deleted (Settings): a filter on it follows a rename, or
+    /// falls back to All if the tag is gone. `TagLibrary.rename` keeps the tag's position,
+    /// so the same index in a list of the same length is the new name; anything else
+    /// counts as a delete. Also handles a filter with no sidebar selection (compact width).
+    func tagLibraryChanged(from old: [TagPreference], to new: [TagPreference]) {
+        guard let current = filter.tag, !new.contains(where: { $0.name == current }) else { return }
+        let renamed: String? = if old.count == new.count,
+                                  let i = old.firstIndex(where: { $0.name == current }) {
+            new[i].name
+        } else {
+            nil
+        }
+        let item: SidebarItem = renamed.map(SidebarItem.tag) ?? .all
+        if sidebarSelection != nil {
+            sidebarSelection = item
+        } else {
+            item.apply(to: &filter)
+        }
+    }
+
     /// Takes over any pending one-shot request from `AppModel` and clears it there.
     /// Call only from the active window.
     func consumeRequests(from app: AppModel) {

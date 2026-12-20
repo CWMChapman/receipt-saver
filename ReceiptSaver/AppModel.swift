@@ -4,6 +4,7 @@ import Observation
 import OSLog
 import SwiftData
 import UserNotifications
+import ReceiptArchive
 import ReceiptCore
 import ReceiptProcessing
 import ReceiptReminders
@@ -44,6 +45,7 @@ final class AppModel {
 
     @ObservationIgnored private var reminderQueue: [UUID: Task<Void, Never>] = [:]
     @ObservationIgnored private var didRequestNotificationAuthorization = false
+    @ObservationIgnored private var leadDaysDebounce: Task<Void, Never>?
 
     private static let logger = Logger(subsystem: "ReceiptSaver", category: "AppModel")
 
@@ -129,6 +131,73 @@ final class AppModel {
         return true
     }
 
+    // MARK: - Tags (Settings)
+
+    /// Renames the tag on every receipt, then in the library (receipts first, so a failed
+    /// write leaves both unchanged). Callers check the name first (`tagNameProblem`).
+    func renameTag(_ old: String, to newName: String) async throws {
+        let name = newName.trimmingCharacters(in: .whitespacesAndNewlines)
+        try await store.renameTag(old, to: name)
+        tags.rename(old, to: name)
+    }
+
+    /// Removes the tag from every receipt, then from the library.
+    func removeTag(_ name: String) async throws {
+        try await store.removeTag(name)
+        tags.remove(name)
+    }
+
+    /// How many receipts carry the tag (ignoring case, like the tag filter).
+    func receiptCount(taggedWith name: String) async throws -> Int {
+        try await store.allRecords().count { record in
+            record.tagNames.contains { $0.caseInsensitiveCompare(name) == .orderedSame }
+        }
+    }
+
+    /// Why `name` can't be used for a new tag, or for renaming `renaming`; nil if it can.
+    func tagNameProblem(_ name: String, renaming: String? = nil) -> String? {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty { return String(localized: "Enter a name for the tag.") }
+        let clash = tags.tags.first { $0.name.caseInsensitiveCompare(trimmed) == .orderedSame }
+        if let clash, renaming.map({ clash.name.caseInsensitiveCompare($0) != .orderedSame }) ?? true {
+            return String(localized: "A tag named “\(clash.name)” already exists.")
+        }
+        return nil
+    }
+
+    // MARK: - Export / import (Settings)
+
+    /// Exports everything into a new folder inside `parent` (a folder the user picked, so
+    /// security-scoped). The copying runs off the main actor. Returns the new folder.
+    func exportAll(to parent: URL) async throws -> URL {
+        let accessing = parent.startAccessingSecurityScopedResource()
+        defer {
+            if accessing { parent.stopAccessingSecurityScopedResource() }
+        }
+        return try await archiveService.export(to: parent, tags: tags.tags)
+    }
+
+    /// Imports an export folder the user picked. The archive's tags are added to the library
+    /// if missing (existing ones keep their color), and reminders are rescheduled in the
+    /// background so the summary can show at once.
+    func importArchive(at folder: URL) async throws -> ImportSummary {
+        let accessing = folder.startAccessingSecurityScopedResource()
+        defer {
+            if accessing { folder.stopAccessingSecurityScopedResource() }
+        }
+        let summary = try await archiveService.importArchive(at: folder)
+        for tag in summary.tags {
+            tags.add(tag)
+        }
+        Task { await self.rescheduleAllReminders() }
+        return summary
+    }
+
+    /// Created per use; it holds no state of its own.
+    private var archiveService: ArchiveService {
+        ArchiveService(store: store, images: imageStore)
+    }
+
     // MARK: - Reminders
 
     /// Re-reads the receipt and replaces its pending reminders. Work for one receipt is
@@ -172,6 +241,37 @@ final class AppModel {
         }
         for record in records where MerchantNameNormalizer.normalize(record.merchantName ?? "") == key {
             await rescheduleReminders(for: record.id)
+        }
+    }
+
+    /// Reschedules every receipt that has a return-by date, in any status: an open one gets
+    /// reminders for the current lead time, any other has its reminders cancelled.
+    /// Used after the lead time changes and after an import.
+    func rescheduleAllReminders() async {
+        let records: [ReceiptRecord]
+        do {
+            records = try await store.allRecords()
+        } catch {
+            Self.logger.error("allRecords failed: \(error, privacy: .public)")
+            return
+        }
+        for record in records where record.returnByDate != nil {
+            await rescheduleReminders(for: record.id)
+        }
+    }
+
+    /// Call when the reminder lead time changes. Reschedules everything 0.5 s after the
+    /// last change, so stepping through several values reschedules once. Lives here rather
+    /// than in Settings so closing Settings right away doesn't lose it.
+    func reminderLeadDaysChanged() {
+        leadDaysDebounce?.cancel()
+        leadDaysDebounce = Task { [weak self] in
+            do {
+                try await Task.sleep(for: .milliseconds(500))
+            } catch {
+                return
+            }
+            await self?.rescheduleAllReminders()
         }
     }
 

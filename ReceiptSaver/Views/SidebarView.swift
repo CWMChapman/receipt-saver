@@ -45,6 +45,9 @@ enum SidebarItem: Hashable {
 struct SidebarView: View {
     @Environment(AppModel.self) private var app
     @Environment(WindowState.self) private var window
+    #if os(iOS)
+    @State private var isSettingsPresented = false
+    #endif
 
     var body: some View {
         // Stored, not derived from the filter: on compact widths, going back to the
@@ -75,6 +78,22 @@ struct SidebarView: View {
             }
         }
         .navigationTitle("Receipt Saver")
+        #if os(iOS)
+        // The Mac has the Settings window (⌘,) instead.
+        .toolbar {
+            ToolbarItem(placement: .topBarLeading) {
+                Button {
+                    isSettingsPresented = true
+                } label: {
+                    Label("Settings", systemImage: "gearshape")
+                }
+                .accessibilityLabel("Settings")
+            }
+        }
+        .sheet(isPresented: $isSettingsPresented) {
+            SettingsSheet()
+        }
+        #endif
     }
 }
 

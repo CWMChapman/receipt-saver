@@ -488,4 +488,65 @@ private func day(_ y: Int, _ m: Int, _ d: Int) -> Date {
             }
         }
     }
+
+    @Test func renameTagUpdatesReceipts() async throws {
+        try await withStore { store, _ in
+            let a = try await store.createReceipt(pages: [makePage()], collection: .personal)
+            let b = try await store.createReceipt(pages: [makePage()], collection: .family)
+            let both = try await store.createReceipt(pages: [makePage()], collection: .personal)
+            let other = try await store.createReceipt(pages: [makePage()], collection: .personal)
+            try await store.setTags(["HSA", "Tax"], on: a)
+            try await store.setTags(["hsa"], on: b)
+            try await store.setTags(["Health", "HSA"], on: both)
+            try await store.setTags(["Tax"], on: other)
+            let otherBefore = try #require(try await store.snapshot(other))
+            let aBefore = try #require(try await store.snapshot(a))
+
+            try await store.renameTag("HSA", to: " Health ")
+
+            let ra = try #require(try await store.snapshot(a))
+            #expect(ra.tagNames == ["Health", "Tax"])
+            #expect(ra.modifiedAt > aBefore.modifiedAt)
+            // Matches ignoring case, in every collection.
+            #expect(try await store.snapshot(b)?.tagNames == ["Health"])
+            // Already had the new name: no duplicate.
+            #expect(try await store.snapshot(both)?.tagNames == ["Health"])
+            // Untouched receipts keep their modifiedAt.
+            #expect(try await store.snapshot(other) == otherBefore)
+
+            // Same name: no-op. Blank new name: throws, nothing changes.
+            let snapshot = try await store.allRecords()
+            try await store.renameTag("Health", to: "Health")
+            #expect(try await store.allRecords() == snapshot)
+            await #expect(throws: ReceiptStoreError.invalidTagName) {
+                try await store.renameTag("Health", to: "  ")
+            }
+            #expect(try await store.allRecords() == snapshot)
+
+            // A case-only rename is applied.
+            try await store.renameTag("Health", to: "HEALTH")
+            #expect(try await store.snapshot(a)?.tagNames == ["HEALTH", "Tax"])
+        }
+    }
+
+    @Test func removeTagUpdatesReceipts() async throws {
+        try await withStore { store, _ in
+            let a = try await store.createReceipt(pages: [makePage()], collection: .personal)
+            let b = try await store.createReceipt(pages: [makePage()], collection: .family)
+            let other = try await store.createReceipt(pages: [makePage()], collection: .personal)
+            try await store.setTags(["HSA", "Tax"], on: a)
+            try await store.setTags(["hsa"], on: b)
+            try await store.setTags(["Tax"], on: other)
+            let aBefore = try #require(try await store.snapshot(a))
+            let otherBefore = try #require(try await store.snapshot(other))
+
+            try await store.removeTag("HSA")
+
+            let ra = try #require(try await store.snapshot(a))
+            #expect(ra.tagNames == ["Tax"])
+            #expect(ra.modifiedAt > aBefore.modifiedAt)
+            #expect(try await store.snapshot(b)?.tagNames == [])
+            #expect(try await store.snapshot(other) == otherBefore)
+        }
+    }
 }
