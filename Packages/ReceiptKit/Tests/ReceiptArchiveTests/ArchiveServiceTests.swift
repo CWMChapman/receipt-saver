@@ -275,4 +275,55 @@ private let sampleTags = [
         let data = try ArchiveService.encoder().encode(values)
         #expect(try ArchiveService.decoder().decode([Decimal].self, from: data) == values)
     }
+
+    @Test func incompleteArchiveImagesKeepLocalFolder() async throws {
+        try await withSides { a, b, exports in
+            let id = try await a.store.createReceipt(
+                pages: [makePage(gray: 0.2), makePage(gray: 0.8)], collection: .personal)
+            _ = try await b.service.importArchive(at: try await a.service.export(to: exports, tags: []))
+            let localImages = try imageFiles(b.images, id)
+            #expect(localImages.count == 3)
+
+            var edits = FieldEdits()
+            edits.notes = "newer in archive"
+            try await a.store.applyUserEdits(edits, to: id)
+            let damaged = try await a.service.export(to: exports, tags: [])
+            try FileManager.default.removeItem(
+                at: damaged.appendingPathComponent("images/\(id.uuidString)/page-1.heic"))
+
+            let summary = try await b.service.importArchive(at: damaged)
+            #expect(summary.updated == 1)
+            #expect(try await b.store.snapshot(id) == a.store.snapshot(id))
+            #expect(try imageFiles(b.images, id) == localImages)
+        }
+    }
+
+    @Test func recomputeRunsWhenReceiptImportFails() async throws {
+        try await withSides { a, b, exports in
+            // The archive: a Target policy and a receipt whose images can't be read.
+            let source = try await a.store.createReceipt(pages: [makePage()], collection: .personal)
+            _ = try await a.store.applyExtracted(
+                ExtractedFieldValues(merchantName: "Target", purchaseDate: day(2026, 12, 1)), to: source)
+            try await a.store.setReturnWindow(days: 30, forMerchantOf: source)
+            let folder = try await a.service.export(to: exports, tags: [])
+            let unreadable = folder.appendingPathComponent("images/\(source.uuidString)/page-0.heic")
+            try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: unreadable.path)
+            defer {
+                try? FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: unreadable.path)
+            }
+
+            // Local: an open Target receipt with no return-by yet.
+            let local = try await b.store.createReceipt(pages: [makePage()], collection: .personal)
+            _ = try await b.store.applyExtracted(
+                ExtractedFieldValues(merchantName: "TARGET #9", purchaseDate: day(2026, 11, 1)), to: local)
+            #expect(try await b.store.snapshot(local)?.returnByDate == nil)
+
+            await #expect(throws: (any Error).self) {
+                try await b.service.importArchive(at: folder)
+            }
+            #expect(try await b.store.snapshot(source) == nil)
+            #expect(try await b.store.snapshot(local)?.returnByDate
+                    == ReturnWindow.returnBy(purchase: day(2026, 11, 1), windowDays: 30, calendar: .current))
+        }
+    }
 }

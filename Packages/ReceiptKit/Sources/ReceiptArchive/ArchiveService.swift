@@ -109,43 +109,33 @@ public struct ArchiveService: Sendable {
     /// matched by id: a new id is added, an existing one is replaced only if the archive's
     /// `modifiedAt` is newer, and anything else is skipped. Image files are copied byte for
     /// byte, only for added or updated receipts; a receipt whose images are missing from the
-    /// archive is still imported. If any policy changed, return-by dates of the other local
-    /// receipts are recomputed afterwards.
+    /// archive is still imported, and an updated receipt keeps its local images unless the
+    /// archive has every page it names. If any policy changed, return-by dates of the other
+    /// local receipts are recomputed afterwards, even if a receipt fails to import.
     public func importArchive(at folder: URL) async throws -> ImportSummary {
         let manifest = try Self.readManifest(in: folder)
 
         var policyChanged = false
-        for policy in manifest.policies where try await store.importPolicy(policy) != .skipped {
-            policyChanged = true
+        for policy in manifest.policies {
+            if try await store.importPolicy(policy) != .skipped { policyChanged = true }
         }
 
-        let fm = FileManager.default
-        let imagesFolder = folder.appendingPathComponent(Self.imagesName, isDirectory: true)
         var summary = ImportSummary(added: 0, updated: 0, skipped: 0, tags: manifest.tags)
         var importedIDs: Set<UUID> = []
-        for record in manifest.receipts {
-            let planned = try await store.importOutcome(for: record)
-            guard planned != .skipped else {
-                summary.skipped += 1
-                continue
+        do {
+            for record in manifest.receipts {
+                let outcome = try await importReceipt(record, from: folder)
+                switch outcome {
+                case .added: summary.added += 1
+                case .updated: summary.updated += 1
+                case .skipped: summary.skipped += 1
+                }
+                if outcome != .skipped { importedIDs.insert(record.id) }
             }
-            // Files first, so a saved record never points at missing images.
-            let source = imagesFolder.appendingPathComponent(record.id.uuidString, isDirectory: true)
-            let hasImages = fm.fileExists(atPath: source.path)
-            if hasImages { try images.importFiles(from: source, for: record.id) }
-            let outcome: ImportOutcome
-            do {
-                outcome = try await store.importRecord(record)
-            } catch {
-                if planned == .added, hasImages { try? images.deleteAll(for: record.id) }
-                throw error
-            }
-            switch outcome {
-            case .added: summary.added += 1
-            case .updated: summary.updated += 1
-            case .skipped: summary.skipped += 1
-            }
-            if outcome != .skipped { importedIDs.insert(record.id) }
+        } catch {
+            // Policies are already saved and a re-import would skip them, so apply them now.
+            if policyChanged { try? await store.recomputeReturnByForAll(excluding: importedIDs) }
+            throw error
         }
 
         // After the receipts, so a recompute can't bump a local receipt's modifiedAt
@@ -154,6 +144,32 @@ public struct ArchiveService: Sendable {
             try await store.recomputeReturnByForAll(excluding: importedIDs)
         }
         return summary
+    }
+
+    private func importReceipt(_ record: ReceiptRecord, from folder: URL) async throws -> ImportOutcome {
+        let planned = try await store.importOutcome(for: record)
+        guard planned != .skipped else { return .skipped }
+
+        // Files first, so a saved record never points at missing images. An added receipt
+        // takes whatever the archive has; an updated one keeps its local folder unless the
+        // archive's folder is complete, so a damaged archive can't replace good images.
+        let source = folder
+            .appendingPathComponent(Self.imagesName, isDirectory: true)
+            .appendingPathComponent(record.id.uuidString, isDirectory: true)
+        var copied = false
+        if FileManager.default.fileExists(atPath: source.path) {
+            let available = Set(try ImageStore.regularFiles(in: source).map(\.lastPathComponent))
+            if planned == .added || record.pageFileNames.allSatisfy(available.contains) {
+                try images.importFiles(from: source, for: record.id)
+                copied = true
+            }
+        }
+        do {
+            return try await store.importRecord(record)
+        } catch {
+            if planned == .added, copied { try? images.deleteAll(for: record.id) }
+            throw error
+        }
     }
 
     // MARK: - Manifest
