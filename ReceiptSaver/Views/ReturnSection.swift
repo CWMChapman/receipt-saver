@@ -28,7 +28,7 @@ struct ReturnSection: View {
         VStack(alignment: .leading, spacing: 10) {
             status
             if receipt.returnStatus == .none || receipt.returnStatus == .open, receipt.returnByDate != nil {
-                HStack(spacing: 12) {
+                AdaptiveStack(spacing: 12) {
                     Button("Returned") { setStatus(.returned) }
                         .accessibilityLabel("Mark as Returned")
                     Button("Kept") { setStatus(.kept) }
@@ -66,19 +66,19 @@ struct ReturnSection: View {
     private var status: some View {
         switch receipt.returnStatus {
         case .returned:
-            HStack {
+            AdaptiveStack {
                 Label("Returned", systemImage: "arrow.uturn.backward.circle.fill")
                     .foregroundStyle(.green)
-                Spacer()
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 Button("Undo") { setStatus(undoStatus) }
                     .accessibilityLabel("Mark as Not Returned")
             }
             .font(.headline)
         case .kept:
-            HStack {
+            AdaptiveStack {
                 Label("Kept", systemImage: "checkmark.circle.fill")
                     .foregroundStyle(.blue)
-                Spacer()
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 Button("Undo") { setStatus(undoStatus) }
                     .accessibilityLabel("Mark as Not Kept")
             }

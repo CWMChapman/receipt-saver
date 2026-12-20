@@ -90,7 +90,6 @@ struct ReceiptListView: View {
                 } label: {
                     Label("Scan Receipt", systemImage: "doc.viewfinder")
                 }
-                .accessibilityLabel(Text("Scan Receipt"))
             }
             ToolbarItem(placement: .secondaryAction) {
                 Button {
@@ -98,7 +97,6 @@ struct ReceiptListView: View {
                 } label: {
                     Label("Import", systemImage: "square.and.arrow.down")
                 }
-                .accessibilityLabel(Text("Import"))
             }
         }
     }

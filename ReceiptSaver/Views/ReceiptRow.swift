@@ -10,6 +10,8 @@ struct ReceiptRow: View {
 
     @ScaledMetric(relativeTo: .body) private var thumbnailWidth: CGFloat = 44
     @ScaledMetric(relativeTo: .body) private var thumbnailHeight: CGFloat = 58
+    @ScaledMetric(relativeTo: .caption) private var reviewDotSize: CGFloat = 7
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var thumbnail: CGImage?
 
     var body: some View {
@@ -17,17 +19,19 @@ struct ReceiptRow: View {
             thumbnailView
 
             VStack(alignment: .leading, spacing: 4) {
-                HStack(alignment: .firstTextBaseline) {
+                AdaptiveStack(verticalAlignment: .firstTextBaseline, spacing: 8) {
                     merchantText
                         .font(.headline)
-                        .lineLimit(2)
-                    Spacer(minLength: 8)
+                        // Long names wrap fully at the accessibility sizes.
+                        .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 2)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                     if let total = receipt.total {
                         Text(total, format: .currency(code: receipt.currencyCode))
                             .font(.body.monospacedDigit())
+                            .layoutPriority(1)
                     }
                 }
-                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                AdaptiveStack(verticalAlignment: .firstTextBaseline, spacing: 8) {
                     Text(displayDate, format: .dateTime.month(.abbreviated).day().year())
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
@@ -41,7 +45,7 @@ struct ReceiptRow: View {
                     if receipt.needsReview {
                         HStack(spacing: 3) {
                             Image(systemName: "circle.fill")
-                                .font(.system(size: 7))
+                                .font(.system(size: reviewDotSize))
                                 .foregroundStyle(.blue)
                             Text("Review")
                                 .font(.caption)
@@ -122,7 +126,8 @@ struct ReceiptRow: View {
         if receipt.needsReview {
             parts.append(String(localized: "Needs review"))
         }
-        return parts.joined(separator: ", ")
+        // The locale's list separators ("A, B, C" in English) rather than a hard-coded comma.
+        return parts.formatted(.list(type: .and, width: .narrow))
     }
 
     /// Decodes a small thumbnail off the main actor. Missing files give nil.

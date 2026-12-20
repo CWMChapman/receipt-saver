@@ -123,8 +123,7 @@ struct FlowLayout: Layout {
         for row in arrange(subviews, maxWidth: bounds.width) {
             var x = bounds.minX
             for index in row.indices {
-                let size = subviews[index].sizeThatFits(.unspecified)
-                let fitted = CGSize(width: min(size.width, bounds.width), height: size.height)
+                let fitted = measure(subviews[index], maxWidth: bounds.width)
                 subviews[index].place(
                     at: CGPoint(x: x, y: y + (row.height - fitted.height) / 2),
                     proposal: ProposedViewSize(fitted))
@@ -140,12 +139,21 @@ struct FlowLayout: Layout {
         var height: CGFloat = 0
     }
 
+    /// The ideal size, or for a child wider than a row (a long tag name at a large text
+    /// size) its size at the row width, so its text wraps rather than being cut off.
+    private func measure(_ subview: LayoutSubview, maxWidth: CGFloat) -> CGSize {
+        let ideal = subview.sizeThatFits(.unspecified)
+        guard ideal.width > maxWidth else { return ideal }
+        let wrapped = subview.sizeThatFits(ProposedViewSize(width: maxWidth, height: nil))
+        return CGSize(width: min(wrapped.width, maxWidth), height: wrapped.height)
+    }
+
     private func arrange(_ subviews: Subviews, maxWidth: CGFloat) -> [Row] {
         var rows: [Row] = []
         var row = Row()
         for index in subviews.indices {
-            let size = subviews[index].sizeThatFits(.unspecified)
-            let width = min(size.width, maxWidth)
+            let size = measure(subviews[index], maxWidth: maxWidth)
+            let width = size.width
             if !row.indices.isEmpty, row.width + spacing + width > maxWidth {
                 rows.append(row)
                 row = Row()

@@ -87,7 +87,6 @@ struct SidebarView: View {
                 } label: {
                     Label("Settings", systemImage: "gearshape")
                 }
-                .accessibilityLabel("Settings")
             }
         }
         .sheet(isPresented: $isSettingsPresented) {

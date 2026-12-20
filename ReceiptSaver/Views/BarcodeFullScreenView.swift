@@ -117,7 +117,6 @@ struct BarcodeFullScreenView: View {
             } else {
                 Button("Use This One") { usePreferred(current) }
                     .buttonStyle(.borderedProminent)
-                    .accessibilityLabel("Use This One")
                     .accessibilityHint("Shows this barcode first next time")
             }
         }

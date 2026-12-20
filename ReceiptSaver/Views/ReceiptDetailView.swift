@@ -234,7 +234,7 @@ private struct CheckDetailsBanner: View {
             Text("The store, date and total were read automatically and may be wrong.")
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
-            HStack(spacing: 12) {
+            AdaptiveStack(spacing: 12) {
                 Button("Looks Good", action: onConfirm)
                     .buttonStyle(.borderedProminent)
                     .accessibilityHint("Marks the details as checked")
