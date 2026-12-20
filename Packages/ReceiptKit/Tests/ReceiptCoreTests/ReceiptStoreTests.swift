@@ -549,4 +549,75 @@ private func day(_ y: Int, _ m: Int, _ d: Int) -> Date {
             #expect(try await store.snapshot(other) == otherBefore)
         }
     }
+
+    // MARK: - Final-review fixes
+
+    // F1: a record with nil processedAt but text or barcodes (e.g. from an older archive)
+    // counts as processed; only nil + no text + no barcodes is queued.
+    @Test func unprocessedIDsTreatTextAsProcessed() async throws {
+        try await withStore { store, _ in
+            let fresh = try await store.createReceipt(pages: [makePage()], collection: .personal)
+            var withText = try await sampleRecord(in: store)
+            withText.id = UUID()
+            withText.processedAt = nil
+            _ = try await store.importRecord(withText)
+            var withBarcodeOnly = withText
+            withBarcodeOnly.id = UUID()
+            withBarcodeOnly.recognizedText = ""
+            _ = try await store.importRecord(withBarcodeOnly)
+            var empty = withBarcodeOnly
+            empty.id = UUID()
+            empty.barcodes = []
+            _ = try await store.importRecord(empty)
+            #expect(Set(try await store.unprocessedReceiptIDs()) == [fresh, empty.id])
+        }
+    }
+
+    @Test func applyExtractedCanLeaveUnprocessed() async throws {
+        try await withStore { store, _ in
+            let id = try await store.createReceipt(pages: [makePage()], collection: .personal)
+            #expect(try await store.applyExtracted(ExtractedFieldValues(), to: id, markProcessed: false))
+            #expect(try await store.snapshot(id)?.processedAt == nil)
+            #expect(try await store.applyExtracted(ExtractedFieldValues(), to: id))
+            #expect(try await store.snapshot(id)?.processedAt != nil)
+        }
+    }
+
+    // F4: a changed address whose lookup failed clears the pin without marking it edited.
+    @Test func clearLocationForLookupDoesNotMarkEdited() async throws {
+        try await withStore { store, _ in
+            let id = try await store.createReceipt(pages: [makePage()], collection: .personal)
+            _ = try await store.applyExtracted(
+                ExtractedFieldValues(merchantAddress: "1 Main St", latitude: 1, longitude: 2), to: id)
+            var edits = FieldEdits()
+            edits.merchantAddress = "2 Oak Ave"
+            edits.clearLocationForLookup = true
+            try await store.applyUserEdits(edits, to: id)
+            let record = try #require(try await store.snapshot(id))
+            #expect(record.latitude == nil)
+            #expect(record.longitude == nil)
+            #expect(record.merchantAddress == "2 Oak Ave")
+            #expect(record.userEditedFields == [ReceiptField.merchantAddress.rawValue])
+        }
+    }
+
+    // Re-reading the receipt must not pin the printed address when the user changed it.
+    @Test func extractedLocationSkippedWhenUserChangedAddress() async throws {
+        try await withStore { store, _ in
+            let id = try await store.createReceipt(pages: [makePage()], collection: .personal)
+            var edits = FieldEdits()
+            edits.merchantAddress = "2 Oak Ave"
+            try await store.applyUserEdits(edits, to: id)
+            _ = try await store.applyExtracted(
+                ExtractedFieldValues(merchantAddress: "1 Main St", latitude: 1, longitude: 2), to: id)
+            var record = try #require(try await store.snapshot(id))
+            #expect(record.latitude == nil)
+            // The same address as the user's still gets its pin.
+            _ = try await store.applyExtracted(
+                ExtractedFieldValues(merchantAddress: "2 Oak Ave", latitude: 3, longitude: 4), to: id)
+            record = try #require(try await store.snapshot(id))
+            #expect(record.latitude == 3)
+            #expect(record.merchantAddress == "2 Oak Ave")
+        }
+    }
 }

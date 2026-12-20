@@ -39,4 +39,24 @@ private func renderImage(_ text: String?, width: Int = 800, height: Int = 200) t
     @Test func noPagesIsEmpty() async throws {
         #expect(try await TextRecognizer().recognize([]) == "")
     }
+
+    // F1: one failed page must not drop the other pages' text.
+    @Test func failedPageKeepsOtherPagesText() async throws {
+        struct Failure: Error {}
+        let recognizer = TextRecognizer { page in
+            if page.width == 10 { throw Failure() }
+            return ["PAGE \(page.width)"]
+        }
+        let text = try await recognizer.recognize([renderImage(nil, width: 20), renderImage(nil, width: 10),
+                                                   renderImage(nil, width: 30)])
+        #expect(text == "PAGE 20\nPAGE 30")
+    }
+
+    @Test func allPagesFailedThrows() async throws {
+        struct Failure: Error {}
+        let recognizer = TextRecognizer { _ in throw Failure() }
+        await #expect(throws: Failure.self) {
+            try await recognizer.recognize([renderImage(nil), renderImage(nil)])
+        }
+    }
 }

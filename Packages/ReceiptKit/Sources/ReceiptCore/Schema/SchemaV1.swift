@@ -28,6 +28,9 @@ public enum SchemaV1: VersionedSchema {
         public var needsReview: Bool = true
         public var userEditedFields: [String] = []
         public var tagNames: [String] = []
+        /// When processing last finished (blank scans included). Nil until then, so
+        /// receipts whose processing was interrupted can be found and run again.
+        public var processedAt: Date?
 
         public var collection: CollectionID {
             get { CollectionID(rawValue: collectionIDRaw) ?? .personal }

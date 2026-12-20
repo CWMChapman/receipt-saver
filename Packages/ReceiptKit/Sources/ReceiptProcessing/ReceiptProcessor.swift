@@ -8,6 +8,9 @@ import ReceiptCore
 /// the store's return policy). Each stage's errors are swallowed, so the receipt always stays
 /// saved, with `needsReview` left as it was. If the receipt is deleted meanwhile,
 /// `applyExtracted` finds nothing and the run ends without writing anything.
+/// A finished run sets `processedAt` (a blank scan too); a run where text recognition
+/// failed on every page leaves it nil, and the recognized text untouched, so it is retried.
+/// Callers run one receipt at a time (the app's processing queue); the actor itself is reentrant.
 public actor ReceiptProcessor {
     private let store: ReceiptStore
     private let images: ImageStore
@@ -36,14 +39,21 @@ public actor ReceiptProcessor {
         let pages = record.pageFileNames.compactMap { loadImage(images.url(for: $0, receipt: id)) }
         if Task.isCancelled { return }
 
-        let text = (try? await recognizer.recognize(pages)) ?? ""
+        let text: String
+        var recognitionFailed = false
+        do {
+            text = try await recognizer.recognize(pages)
+        } catch {
+            text = ""
+            recognitionFailed = true
+        }
         if Task.isCancelled { return }
 
         var values = ExtractedFieldValues()
         if !text.isEmpty, let extracted = try? await extractor.extract(from: text) {
             values = extracted
         }
-        values.recognizedText = text
+        values.recognizedText = recognitionFailed ? nil : text
         if Task.isCancelled { return }
 
         values.barcodes = try? await Barcodes.detect(in: pages)
@@ -57,7 +67,7 @@ public actor ReceiptProcessor {
         if Task.isCancelled { return }
 
         // False means the receipt was deleted meanwhile: nothing to do.
-        _ = try? await store.applyExtracted(values, to: id)
+        _ = try? await store.applyExtracted(values, to: id, markProcessed: !recognitionFailed)
     }
 
     private nonisolated func loadImage(_ url: URL) -> CGImage? {

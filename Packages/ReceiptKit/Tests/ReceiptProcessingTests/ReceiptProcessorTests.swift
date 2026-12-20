@@ -177,4 +177,40 @@ private func withStore(_ body: (ReceiptStore, ImageStore) async throws -> Void) 
             #expect(!FileManager.default.fileExists(atPath: images.folder(for: id).path))
         }
     }
+
+    // F1: processedAt marks a finished run, including a blank scan, so the sweep skips it.
+    @Test func processedAtSetAfterProcessing() async throws {
+        try await withStore { store, images in
+            let blank = try await store.createReceipt(pages: [page(nil)], collection: .personal)
+            let text = try await store.createReceipt(pages: [page("TARGET 12/01/2026")], collection: .personal)
+            #expect(try await store.snapshot(blank)?.processedAt == nil)
+            #expect(Set(try await store.unprocessedReceiptIDs()) == [blank, text])
+            let processor = ReceiptProcessor(
+                store: store, images: images, recognizer: TextRecognizer(),
+                extractor: FixedExtractor(values: ExtractedFieldValues(merchantName: "Target")),
+                geocoder: FakeGeocoder(result: nil))
+            let before = Date.now
+            await processor.process(blank)
+            await processor.process(text)
+            for id in [blank, text] {
+                let processedAt = try #require(try await store.snapshot(id)?.processedAt)
+                #expect(processedAt >= before)
+            }
+            #expect(try await store.unprocessedReceiptIDs().isEmpty)
+        }
+    }
+
+    @Test func failedRecognitionLeavesReceiptUnprocessed() async throws {
+        try await withStore { store, images in
+            struct Failure: Error {}
+            let id = try await store.createReceipt(pages: [page("TARGET")], collection: .personal)
+            let processor = ReceiptProcessor(
+                store: store, images: images, recognizer: TextRecognizer { _ in throw Failure() },
+                extractor: FixedExtractor(values: ExtractedFieldValues(merchantName: "Target")),
+                geocoder: FakeGeocoder(result: nil))
+            await processor.process(id)
+            #expect(try await store.snapshot(id)?.processedAt == nil)
+            #expect(try await store.unprocessedReceiptIDs() == [id])
+        }
+    }
 }

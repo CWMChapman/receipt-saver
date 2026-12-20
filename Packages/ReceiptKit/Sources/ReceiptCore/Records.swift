@@ -23,6 +23,8 @@ public struct ReceiptRecord: Codable, Equatable, Sendable {
     public var needsReview: Bool
     public var userEditedFields: [String]
     public var tagNames: [String]
+    /// Optional in the archive: older archives have no such key and decode as nil.
+    public var processedAt: Date?
 
     public init(_ receipt: Receipt) {
         id = receipt.id
@@ -46,6 +48,7 @@ public struct ReceiptRecord: Codable, Equatable, Sendable {
         needsReview = receipt.needsReview
         userEditedFields = receipt.userEditedFields
         tagNames = receipt.tagNames
+        processedAt = receipt.processedAt
     }
 
     /// Copies every field, `id` and timestamps included, onto the model.
@@ -71,6 +74,7 @@ public struct ReceiptRecord: Codable, Equatable, Sendable {
         receipt.needsReview = needsReview
         receipt.userEditedFields = userEditedFields
         receipt.tagNames = tagNames
+        receipt.processedAt = processedAt
     }
 }
 

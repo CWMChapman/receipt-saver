@@ -48,6 +48,10 @@ public struct FieldEdits: Sendable, Equatable {
     public var location: Coordinate??
     /// Not a `ReceiptField`; editing it does not touch `userEditedFields`.
     public var notes: String??
+    /// Clears the coordinates WITHOUT marking `ReceiptField.location` as edited: for an
+    /// address that changed but couldn't be looked up (e.g. offline), so the old pin goes
+    /// and a later save can look the new address up again. Ignored if `location` is set.
+    public var clearLocationForLookup = false
 
     public init() {}
 }
@@ -113,6 +117,9 @@ public actor ReceiptStore: ModelActor {
             r.latitude = v?.latitude
             r.longitude = v?.longitude
             edited.append(.location)
+        } else if edits.clearLocationForLookup {
+            r.latitude = nil
+            r.longitude = nil
         }
         if let v = edits.notes { r.notes = v }
         for field in edited where !r.userEditedFields.contains(field.rawValue) {
@@ -132,8 +139,13 @@ public actor ReceiptStore: ModelActor {
 
     /// Applies extracted values, skipping fields the user edited. Returns false if
     /// the receipt no longer exists (e.g. deleted while processing). Does not clear
-    /// `needsReview`.
-    public func applyExtracted(_ fields: ExtractedFieldValues, to id: UUID) async throws -> Bool {
+    /// `needsReview`. Sets `processedAt` unless `markProcessed` is false (a run that
+    /// couldn't read the pages, which should be retried).
+    /// Coordinates are only taken when they belong to the receipt's address: not when the
+    /// user changed the address to something other than the extracted one.
+    public func applyExtracted(
+        _ fields: ExtractedFieldValues, to id: UUID, markProcessed: Bool = true
+    ) async throws -> Bool {
         guard let r = try fetch(id) else { return false }
         let edited = Set(r.userEditedFields.compactMap(ReceiptField.init(rawValue:)))
         let before = (merchant: r.merchantName, date: r.purchaseDate)
@@ -142,7 +154,8 @@ public actor ReceiptStore: ModelActor {
         if let v = fields.purchaseDate, !edited.contains(.purchaseDate) { r.purchaseDate = v }
         if let v = fields.total, !edited.contains(.total) { r.total = v }
         if let v = fields.currencyCode, !edited.contains(.currencyCode) { r.currencyCode = v }
-        if let lat = fields.latitude, let lon = fields.longitude, !edited.contains(.location) {
+        let addressIsUsers = edited.contains(.merchantAddress) && fields.merchantAddress != r.merchantAddress
+        if let lat = fields.latitude, let lon = fields.longitude, !edited.contains(.location), !addressIsUsers {
             r.latitude = lat
             r.longitude = lon
         }
@@ -154,7 +167,9 @@ public actor ReceiptStore: ModelActor {
         if r.merchantName != before.merchant || r.purchaseDate != before.date {
             recomputeReturnBy(r, from: try policyModels())
         }
-        r.modifiedAt = .now
+        let now = Date.now
+        if markProcessed { r.processedAt = now }
+        r.modifiedAt = now
         try save()
         return true
     }
@@ -273,6 +288,17 @@ public actor ReceiptStore: ModelActor {
     public func allRecords() async throws -> [ReceiptRecord] {
         try modelContext.fetch(FetchDescriptor<Receipt>(sortBy: [SortDescriptor(\.createdAt)]))
             .map(ReceiptRecord.init)
+    }
+
+    /// Receipts whose processing never finished, oldest first: `processedAt` is nil and
+    /// there is no recognized text and no barcode. (A record imported from an archive made
+    /// before `processedAt` existed has text or barcodes and counts as processed.)
+    public func unprocessedReceiptIDs() async throws -> [UUID] {
+        try modelContext.fetch(FetchDescriptor<Receipt>(
+            predicate: #Predicate { $0.processedAt == nil && $0.recognizedText == "" },
+            sortBy: [SortDescriptor(\.createdAt)]))
+            .filter { $0.barcodes.isEmpty }
+            .map(\.id)
     }
 
     /// Every store policy, oldest first.
