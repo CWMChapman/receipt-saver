@@ -20,8 +20,8 @@ let package = Package(
             dependencies: ["ReceiptProcessing", "ReceiptCore"],
             resources: [.copy("Fixtures")]
         ),
-        .target(name: "ReceiptReminders", dependencies: ["ReceiptCore"]),
-        .testTarget(name: "ReceiptRemindersTests", dependencies: ["ReceiptReminders"]),
+        .target(name: "ReceiptReminders", dependencies: ["ReceiptCore"], resources: [.process("Resources")]),
+        .testTarget(name: "ReceiptRemindersTests", dependencies: ["ReceiptReminders", "ReceiptCore"]),
         .target(name: "ReceiptArchive", dependencies: ["ReceiptCore"]),
         .testTarget(name: "ReceiptArchiveTests", dependencies: ["ReceiptArchive"]),
     ],
