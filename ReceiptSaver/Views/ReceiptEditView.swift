@@ -1,33 +1,40 @@
 import SwiftUI
 import CoreLocation
+import MapKit
 import OSLog
 import ReceiptCore
 import ReceiptProcessing
 
 /// Edits the extracted fields. Save sends only the fields that changed through
-/// `ReceiptStore.applyUserEdits` (so reprocessing never overwrites them), marks the receipt
-/// reviewed and reschedules its reminders. Cancel discards.
+/// `ReceiptStore.applyUserEdits` (so reprocessing never overwrites them), reschedules the
+/// receipt's reminders, marks it reviewed and closes. Cancel discards.
 struct ReceiptEditView: View {
     @Environment(AppModel.self) private var app
     @Environment(\.dismiss) private var dismiss
 
     private let receiptID: UUID
     private let currencyCode: String
-    private let original: Fields
+    /// Whether the receipt had coordinates when the sheet opened.
+    private let hadLocation: Bool
 
+    /// The values when the sheet opened. `@State`, like `fields`, so a parent re-render
+    /// (e.g. processing finishing while the sheet is open) can't replace the baseline and
+    /// make untouched fields look edited.
+    @State private var original: Fields
     @State private var fields: Fields
     @State private var isSaving = false
     @State private var errorMessage: String?
 
     private static let logger = Logger(subsystem: "ReceiptSaver", category: "Edit")
 
-    /// The editable values, with optional dates split into a toggle and a date.
+    /// The editable values, with optional dates split into a toggle and a date. The total is
+    /// text, parsed at save time, so whatever is typed is saved without needing a commit.
     private struct Fields: Equatable {
         var merchant: String
         var address: String
         var hasPurchaseDate: Bool
         var purchaseDate: Date
-        var total: Decimal?
+        var totalText: String
         var hasReturnBy: Bool
         var returnBy: Date
     }
@@ -35,17 +42,18 @@ struct ReceiptEditView: View {
     init(receipt: Receipt) {
         receiptID = receipt.id
         currencyCode = receipt.currencyCode
+        hadLocation = receipt.latitude != nil && receipt.longitude != nil
         let fields = Fields(
             merchant: receipt.merchantName ?? "",
             address: receipt.merchantAddress ?? "",
             hasPurchaseDate: receipt.purchaseDate != nil,
             purchaseDate: receipt.purchaseDate ?? receipt.createdAt,
-            total: receipt.total,
+            totalText: ReceiptEditLogic.totalText(receipt.total, locale: .current),
             hasReturnBy: receipt.returnByDate != nil,
             returnBy: receipt.returnByDate
                 ?? Calendar.current.date(byAdding: .day, value: 30, to: receipt.purchaseDate ?? .now)
                 ?? .now)
-        original = fields
+        _original = State(initialValue: fields)
         _fields = State(initialValue: fields)
     }
 
@@ -65,11 +73,17 @@ struct ReceiptEditView: View {
                         DatePicker("Date", selection: $fields.purchaseDate, displayedComponents: .date)
                             .accessibilityLabel("Purchase Date")
                     }
-                    TextField("Total", value: $fields.total, format: .currency(code: currencyCode))
-                        .accessibilityLabel("Total")
-                        #if os(iOS)
-                        .keyboardType(.decimalPad)
-                        #endif
+                    LabeledContent {
+                        TextField("Total", text: $fields.totalText, prompt: Text(verbatim: "0.00"))
+                            .multilineTextAlignment(.trailing)
+                            .monospacedDigit()
+                            .accessibilityLabel(Text("Total in \(currencyCode)"))
+                            #if os(iOS)
+                            .keyboardType(.decimalPad)
+                            #endif
+                    } label: {
+                        Text("Total (\(currencySymbol))")
+                    }
                 }
                 Section {
                     Toggle("Return By", isOn: $fields.hasReturnBy.animation())
@@ -110,14 +124,25 @@ struct ReceiptEditView: View {
         .interactiveDismissDisabled(fields != original)
     }
 
+    private var currencySymbol: String {
+        var components = Locale.Components(locale: .current)
+        components.currency = Locale.Currency(currencyCode)
+        return Locale(components: components).currencySymbol ?? currencyCode
+    }
+
+    /// Order per the plan: apply edits → reschedule reminders → mark reviewed → dismiss.
     private func save() async {
         isSaving = true
         defer { isSaving = false }
-        let edits = await makeEdits()
+        guard let edits = await makeEdits() else {
+            errorMessage = String(localized: "Enter the total as an amount, like 12.34.")
+            return
+        }
         let store = app.store
         do {
             if edits != FieldEdits() {
                 try await store.applyUserEdits(edits, to: receiptID)
+                await app.rescheduleReminders(for: receiptID)
             }
             // Saving confirms the details, even if nothing changed.
             try await store.markReviewed(receiptID)
@@ -127,50 +152,57 @@ struct ReceiptEditView: View {
             return
         }
         dismiss()
-        await app.rescheduleReminders(for: receiptID)
     }
 
-    /// Only the changed fields. Blank text clears a field. A changed address is geocoded so
-    /// the map follows the printed address; if it can't be found (or is cleared) the old
-    /// location is removed rather than left pointing at the wrong place.
-    private func makeEdits() async -> FieldEdits {
+    /// Only the changed fields; nil if the total can't be read. See `ReceiptEditLogic` for
+    /// when the address is geocoded and when the location is kept, set or cleared.
+    private func makeEdits() async -> FieldEdits? {
         var edits = FieldEdits()
-        let merchant = trimmed(fields.merchant)
-        if merchant != trimmed(original.merchant) { edits.merchantName = .some(merchant) }
 
-        let address = trimmed(fields.address)
-        if address != trimmed(original.address) {
-            edits.merchantAddress = .some(address)
-            edits.location = .some(await coordinate(for: address))
+        if fields.totalText != original.totalText {
+            switch ReceiptEditLogic.parseTotal(fields.totalText, currencyCode: currencyCode, locale: .current) {
+            case .invalid: return nil
+            case .value(let total): edits.total = .some(total)
+            }
         }
 
-        let purchaseDate = fields.hasPurchaseDate ? fields.purchaseDate : nil
-        if purchaseDate != (original.hasPurchaseDate ? original.purchaseDate : nil) {
-            edits.purchaseDate = .some(purchaseDate)
+        edits.merchantName = ReceiptEditLogic.textEdit(fields.merchant, original: original.merchant)
+
+        let addressEdit = ReceiptEditLogic.textEdit(fields.address, original: original.address)
+        edits.merchantAddress = addressEdit
+        let address = ReceiptEditLogic.trimmed(fields.address)
+        let addressChanged = addressEdit != nil
+        var outcome: ReceiptEditLogic.GeocodeOutcome?
+        if let address, ReceiptEditLogic.shouldGeocode(
+            address: address, addressChanged: addressChanged, hadLocation: hadLocation) {
+            outcome = await geocode(address)
+        }
+        switch ReceiptEditLogic.locationDecision(address: address, addressChanged: addressChanged, outcome: outcome) {
+        case .keep: break
+        case .clear: edits.location = .some(nil)
+        case .set(let latitude, let longitude):
+            edits.location = .some(FieldEdits.Coordinate(latitude: latitude, longitude: longitude))
         }
 
-        if fields.total != original.total { edits.total = .some(fields.total) }
-
-        let returnBy = fields.hasReturnBy ? fields.returnBy : nil
-        if returnBy != (original.hasReturnBy ? original.returnBy : nil) {
-            edits.returnByDate = .some(returnBy)
-        }
+        edits.purchaseDate = ReceiptEditLogic.valueEdit(
+            fields.hasPurchaseDate ? fields.purchaseDate : nil,
+            original: original.hasPurchaseDate ? original.purchaseDate : nil)
+        edits.returnByDate = ReceiptEditLogic.valueEdit(
+            fields.hasReturnBy ? fields.returnBy : nil,
+            original: original.hasReturnBy ? original.returnBy : nil)
         return edits
     }
 
-    private func trimmed(_ text: String) -> String? {
-        let value = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        return value.isEmpty ? nil : value
-    }
-
-    private func coordinate(for address: String?) async -> FieldEdits.Coordinate? {
-        guard let address else { return nil }
+    private func geocode(_ address: String) async -> ReceiptEditLogic.GeocodeOutcome {
         do {
-            guard let found = try await MapKitGeocoder().coordinate(for: address) else { return nil }
-            return FieldEdits.Coordinate(latitude: found.latitude, longitude: found.longitude)
+            guard let found = try await MapKitGeocoder().coordinate(for: address) else { return .notFound }
+            return .found(latitude: found.latitude, longitude: found.longitude)
+        } catch let error as MKError where error.code == .placemarkNotFound {
+            // MapKit answered: no such place. That's definitive, unlike a network failure.
+            return .notFound
         } catch {
             Self.logger.error("Geocoding the edited address failed: \(error, privacy: .public)")
-            return nil
+            return .failed
         }
     }
 }

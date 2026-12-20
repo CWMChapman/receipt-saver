@@ -112,6 +112,9 @@
     "Edit Receipt" : {
 
     },
+    "Enter the total as an amount, like 12.34." : {
+
+    },
     "Family" : {
 
     },
@@ -434,6 +437,12 @@
 
     },
     "Total" : {
+
+    },
+    "Total (%@)" : {
+
+    },
+    "Total in %@" : {
 
     },
     "Undo" : {
