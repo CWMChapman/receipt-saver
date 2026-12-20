@@ -6,6 +6,7 @@ struct ReceiptSaverApp: App {
     static let mainWindowID = "main"
 
     private let appModel: AppModel
+    @Environment(\.scenePhase) private var scenePhase
 
     init() {
         appModel = AppModel.shared
@@ -18,6 +19,11 @@ struct ReceiptSaverApp: App {
                 .environment(appModel)
         }
         .modelContainer(appModel.modelContainer)
+        // At launch and on every return to the foreground: re-run unfinished processing,
+        // and once, a little after launch, reconcile reminders.
+        .onChange(of: scenePhase, initial: true) { _, phase in
+            if phase == .active { appModel.appBecameActive() }
+        }
         .commands {
             ReceiptCommands()
             #if os(macOS)

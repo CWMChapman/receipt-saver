@@ -21,6 +21,8 @@ final class AppModel {
     /// UserDefaults key for the reminder lead time in days (Settings, Task 16).
     static let reminderLeadDaysKey = "reminderLeadDays"
     static let defaultReminderLeadDays = 3
+    /// UserDefaults key for the collection new receipts go to (Settings), a `CollectionID` raw value.
+    static let defaultCollectionKey = "defaultCollection"
 
     let modelContainer: ModelContainer
     let imageStore: ImageStore
@@ -45,9 +47,18 @@ final class AppModel {
 
     @ObservationIgnored private var reminderQueue: [UUID: Task<Void, Never>] = [:]
     @ObservationIgnored private var didRequestNotificationAuthorization = false
-    @ObservationIgnored private var leadDaysDebounce: Task<Void, Never>?
+    @ObservationIgnored private var reconcileDebounce: Task<Void, Never>?
+    @ObservationIgnored private var didScheduleLaunchReconcile = false
+
+    // The processing queue: one receipt at a time, first in first out.
+    @ObservationIgnored private var processingQueue: [UUID] = []
+    /// Queued or being processed right now; enqueuing one of these again does nothing.
+    @ObservationIgnored private var processingIDs: Set<UUID> = []
+    @ObservationIgnored private var processingWorker: Task<Void, Never>?
 
     private static let logger = Logger(subsystem: "ReceiptSaver", category: "AppModel")
+    /// Reminders come at 09:00 local time.
+    private static let reminderHour = 9
 
     init(modelContainer: ModelContainer, imageStore: ImageStore, launchError: String? = nil) {
         self.modelContainer = modelContainer
@@ -91,25 +102,77 @@ final class AppModel {
 
     // MARK: - Capture
 
-    /// Saves the pages as a new personal receipt, then processes it in the background and
-    /// schedules reminders (processing may set a return-by date). Returns the new id so the
-    /// window that started the capture can select it; nil if saving failed (`lastError` set).
+    /// Saves the pages as a new receipt in the default collection (Settings), then queues it
+    /// for processing, which also schedules its reminders (processing may set a return-by
+    /// date). Returns the new id so the window that started the capture can select it; nil
+    /// if saving failed (`lastError` set).
     @discardableResult
     func ingest(pages: [CGImage]) async -> UUID? {
         let id: UUID
         do {
-            id = try await store.createReceipt(pages: pages, collection: .personal)
+            id = try await store.createReceipt(pages: pages, collection: Self.defaultCollection())
         } catch {
             Self.logger.error("createReceipt failed: \(error, privacy: .public)")
             lastError = String(localized: "The receipt couldn't be saved.")
             return nil
         }
-        let processor = processor
-        Task {
-            await processor.process(id)
-            await self.rescheduleReminders(for: id)
-        }
+        enqueueProcessing(id)
         return id
+    }
+
+    /// The collection chosen in Settings, or Mine if none (or an unknown one) is stored.
+    static func defaultCollection(defaults: UserDefaults = .standard) -> CollectionID {
+        defaults.string(forKey: defaultCollectionKey).flatMap(CollectionID.init(rawValue:)) ?? .personal
+    }
+
+    // MARK: - Processing
+
+    /// Queues the receipt for processing (text, fields, barcodes, location), after which its
+    /// reminders are rescheduled. Receipts are processed one at a time, in order. Does
+    /// nothing if it is already queued or being processed. Fields the user edited are never
+    /// overwritten, so this is also "Read Receipt Again".
+    func enqueueProcessing(_ id: UUID) {
+        guard processingIDs.insert(id).inserted else { return }
+        processingQueue.append(id)
+        guard processingWorker == nil else { return }
+        // Runs on the main actor between awaits, so the empty check and clearing the worker
+        // can't interleave with an enqueue.
+        processingWorker = Task {
+            while !processingQueue.isEmpty {
+                let next = processingQueue.removeFirst()
+                await processor.process(next)
+                processingIDs.remove(next)
+                await rescheduleReminders(for: next)
+            }
+            processingWorker = nil
+        }
+    }
+
+    /// Queues every receipt whose processing never finished (e.g. the app was quit
+    /// mid-way, or text recognition failed), oldest first.
+    func processUnfinishedReceipts() async {
+        let ids: [UUID]
+        do {
+            ids = try await store.unprocessedReceiptIDs()
+        } catch {
+            Self.logger.error("unprocessedReceiptIDs failed: \(error, privacy: .public)")
+            return
+        }
+        for id in ids {
+            enqueueProcessing(id)
+        }
+    }
+
+    /// Call at launch and whenever the app becomes active: sweeps for unfinished
+    /// processing, and the first time also reconciles all reminders a little later, off
+    /// the launch path (without asking for notification permission).
+    func appBecameActive() {
+        Task {
+            await processUnfinishedReceipts()
+            guard !didScheduleLaunchReconcile else { return }
+            didScheduleLaunchReconcile = true
+            scheduleReminderReconcile(after: .seconds(2), requestingAuthorization: false)
+        }
     }
 
     // MARK: - Delete
@@ -201,8 +264,9 @@ final class AppModel {
     // MARK: - Reminders
 
     /// Re-reads the receipt and replaces its pending reminders. Work for one receipt is
-    /// serialized, so two calls for the same id never interleave.
-    func rescheduleReminders(for id: UUID) async {
+    /// serialized, so two calls for the same id never interleave. With
+    /// `requestingAuthorization` false it never asks for notification permission.
+    func rescheduleReminders(for id: UUID, requestingAuthorization: Bool = true) async {
         let store = store
         await enqueueReminderWork(for: id) { [weak self] in
             let record: ReceiptRecord?
@@ -217,7 +281,7 @@ final class AppModel {
                 await scheduler.cancel(receiptID: id)
                 return
             }
-            if record.returnByDate != nil, record.returnStatus == .open {
+            if requestingAuthorization, record.returnByDate != nil, record.returnStatus == .open {
                 await self?.requestNotificationAuthorizationIfNeeded()
             }
             await scheduler.reschedule(
@@ -244,12 +308,14 @@ final class AppModel {
         }
     }
 
-    /// Reschedules every receipt: an open one with a return-by date gets reminders for the
-    /// current lead time; any other (no return-by, or not open) has its reminders cancelled,
-    /// which covers an import replacing a receipt with a copy that no longer tracks a return.
-    /// Used after the lead time changes and after an import. Stops early if its task is
-    /// cancelled (a newer debounced pass supersedes it).
-    func rescheduleAllReminders() async {
+    /// Reconciles every receipt's reminders. The soonest open returns, up to
+    /// `ReminderSelection.maxReceipts` (2 reminders each, keeping under the system's 64
+    /// pending notifications), get reminders for the current lead time; every other receipt
+    /// has its reminders cancelled, which also covers an import replacing a receipt with a
+    /// copy that no longer tracks a return. Receipts left out are picked up by a later
+    /// reconcile once sooner ones pass. Used at launch, after the lead time changes and after
+    /// an import. Stops early if its task is cancelled (a newer debounced pass supersedes it).
+    func rescheduleAllReminders(requestingAuthorization: Bool = true) async {
         let records: [ReceiptRecord]
         do {
             records = try await store.allRecords()
@@ -257,9 +323,19 @@ final class AppModel {
             Self.logger.error("allRecords failed: \(error, privacy: .public)")
             return
         }
+        let selected = Set(ReminderSelection.receiptsToRemind(
+            records.map { ($0.id, $0.returnByDate, $0.returnStatus) },
+            now: .now, hour: Self.reminderHour, calendar: .autoupdatingCurrent))
         for record in records {
             guard !Task.isCancelled else { return }
-            await rescheduleReminders(for: record.id)
+            let id = record.id
+            if selected.contains(id) {
+                await rescheduleReminders(for: id, requestingAuthorization: requestingAuthorization)
+            } else {
+                await enqueueReminderWork(for: id) {
+                    await Self.makeScheduler().cancel(receiptID: id)
+                }
+            }
         }
     }
 
@@ -267,14 +343,19 @@ final class AppModel {
     /// last change, so stepping through several values reschedules once. Lives here rather
     /// than in Settings so closing Settings right away doesn't lose it.
     func reminderLeadDaysChanged() {
-        leadDaysDebounce?.cancel()
-        leadDaysDebounce = Task { [weak self] in
+        scheduleReminderReconcile(after: .milliseconds(500), requestingAuthorization: true)
+    }
+
+    /// Runs `rescheduleAllReminders` after `delay`, replacing any pass still waiting.
+    private func scheduleReminderReconcile(after delay: Duration, requestingAuthorization: Bool) {
+        reconcileDebounce?.cancel()
+        reconcileDebounce = Task { [weak self] in
             do {
-                try await Task.sleep(for: .milliseconds(500))
+                try await Task.sleep(for: delay)
             } catch {
                 return
             }
-            await self?.rescheduleAllReminders()
+            await self?.rescheduleAllReminders(requestingAuthorization: requestingAuthorization)
         }
     }
 
@@ -296,7 +377,7 @@ final class AppModel {
         return ReminderScheduler(
             center: UNUserNotificationCenter.current(),
             leadDays: stored ?? defaultReminderLeadDays,
-            hour: 9,
+            hour: reminderHour,
             calendar: .autoupdatingCurrent)
     }
 
