@@ -41,10 +41,7 @@ public struct FieldEdits: Sendable, Equatable {
 }
 
 /// The only writer of receipts, policies and receipt images.
-///
-/// Conforms to `ModelActor` by hand rather than with `@ModelActor`: the macro also
-/// generates `init(modelContainer:)`, which can't initialize `imageStore`.
-/// The members below are exactly what the macro would generate.
+// Not `@ModelActor`: its generated `init(modelContainer:)` can't initialize `imageStore`; these members are what it would add.
 public actor ReceiptStore: ModelActor {
     public nonisolated let modelExecutor: any ModelExecutor
     public nonisolated let modelContainer: ModelContainer
@@ -79,11 +76,13 @@ public actor ReceiptStore: ModelActor {
     }
 
     /// Deletes the model (saved first), then its image folder. A crash between the two
-    /// leaves an orphan folder, never a receipt with missing images.
+    /// leaves an orphan folder, never a receipt with missing images. Deleting an id
+    /// that is already gone succeeds and still removes any leftover folder.
     public func delete(_ id: UUID) async throws {
-        let receipt = try existing(id)
-        modelContext.delete(receipt)
-        try save()
+        if let receipt = try fetch(id) {
+            modelContext.delete(receipt)
+            try save()
+        }
         try imageStore.deleteAll(for: id)
     }
 
@@ -108,7 +107,7 @@ public actor ReceiptStore: ModelActor {
             r.userEditedFields.append(field.rawValue)
         }
         if edits.purchaseDate != nil || edits.merchantName != nil {
-            applyBestPolicy(to: r, from: try allPolicies())
+            recomputeReturnBy(r, from: try allPolicies())
         }
         r.modifiedAt = .now
         try save()
@@ -120,6 +119,7 @@ public actor ReceiptStore: ModelActor {
     public func applyExtracted(_ fields: ExtractedFieldValues, to id: UUID) async throws -> Bool {
         guard let r = try fetch(id) else { return false }
         let edited = Set(r.userEditedFields.compactMap(ReceiptField.init(rawValue:)))
+        let before = (merchant: r.merchantName, date: r.purchaseDate)
         if let v = fields.merchantName, !edited.contains(.merchantName) { r.merchantName = v }
         if let v = fields.merchantAddress, !edited.contains(.merchantAddress) { r.merchantAddress = v }
         if let v = fields.purchaseDate, !edited.contains(.purchaseDate) { r.purchaseDate = v }
@@ -131,7 +131,9 @@ public actor ReceiptStore: ModelActor {
         }
         if let v = fields.recognizedText { r.recognizedText = v }
         if let v = fields.barcodes { r.barcodes = v }
-        applyBestPolicy(to: r, from: try allPolicies())
+        if r.merchantName != before.merchant || r.purchaseDate != before.date {
+            recomputeReturnBy(r, from: try allPolicies())
+        }
         r.modifiedAt = .now
         try save()
         return true
@@ -229,12 +231,21 @@ public actor ReceiptStore: ModelActor {
         try modelContext.fetch(FetchDescriptor<MerchantPolicy>())
     }
 
-    /// Sets return-by from the best policy for the receipt's store, if there is one.
-    private func applyBestPolicy(to r: Receipt, from policies: [MerchantPolicy]) {
-        guard let merchant = r.merchantName,
-              let policy = ReturnWindow.bestPolicy(for: merchant, in: policies)
+    /// After the merchant or purchase date changed: a return-by the user didn't set only
+    /// ever comes from a policy, so re-derive it, or clear it (and `.open` back to `.none`)
+    /// when no policy applies or there is no purchase date. A user-edited return-by and a
+    /// `.returned`/`.kept` status are never touched.
+    private func recomputeReturnBy(_ r: Receipt, from policies: [MerchantPolicy]) {
+        guard r.returnStatus == .none || r.returnStatus == .open,
+              !r.userEditedFields.contains(ReceiptField.returnByDate.rawValue)
         else { return }
-        apply(days: policy.returnWindowDays, to: r)
+        if r.purchaseDate != nil, let merchant = r.merchantName,
+           let policy = ReturnWindow.bestPolicy(for: merchant, in: policies) {
+            apply(days: policy.returnWindowDays, to: r)
+        } else {
+            r.returnByDate = nil
+            if r.returnStatus == .open { r.returnStatus = .none }
+        }
     }
 
     /// Sets return-by = purchase date + `days` when the receipt has a purchase date,

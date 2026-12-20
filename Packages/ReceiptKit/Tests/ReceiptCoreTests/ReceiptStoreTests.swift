@@ -172,6 +172,72 @@ private func day(_ y: Int, _ m: Int, _ d: Int) -> Date {
         }
     }
 
+    @Test func changingMerchantToNoPolicyClearsReturnBy() async throws {
+        try await withStore { store, _ in
+            let id = try await store.createReceipt(pages: [makePage()], collection: .personal)
+            _ = try await store.applyExtracted(
+                ExtractedFieldValues(merchantName: "Target", purchaseDate: day(2026, 12, 1)), to: id)
+            try await store.setReturnWindow(days: 30, forMerchantOf: id)
+            #expect(try await store.snapshot(id)?.returnByDate != nil)
+
+            var edits = FieldEdits()
+            edits.merchantName = "Corner Deli"
+            try await store.applyUserEdits(edits, to: id)
+            var r = try #require(try await store.snapshot(id))
+            #expect(r.returnByDate == nil)
+            #expect(r.returnStatus == .none)
+
+            // Extraction changing the merchant back re-applies the policy.
+            let other = try await store.createReceipt(pages: [makePage()], collection: .personal)
+            _ = try await store.applyExtracted(
+                ExtractedFieldValues(merchantName: "Target", purchaseDate: day(2026, 12, 1)), to: other)
+            #expect(try await store.snapshot(other)?.returnStatus == .open)
+            _ = try await store.applyExtracted(ExtractedFieldValues(merchantName: "Corner Deli"), to: other)
+            r = try #require(try await store.snapshot(other))
+            #expect(r.returnByDate == nil)
+            #expect(r.returnStatus == .none)
+        }
+    }
+
+    @Test func clearingPurchaseDateClearsReturnBy() async throws {
+        try await withStore { store, _ in
+            let id = try await store.createReceipt(pages: [makePage()], collection: .personal)
+            let kept = try await store.createReceipt(pages: [makePage()], collection: .personal)
+            let pinned = try await store.createReceipt(pages: [makePage()], collection: .personal)
+            for r in [id, kept, pinned] {
+                _ = try await store.applyExtracted(
+                    ExtractedFieldValues(merchantName: "Target", purchaseDate: day(2026, 12, 1)), to: r)
+            }
+            try await store.setReturnWindow(days: 30, forMerchantOf: id)
+            try await store.setReturnStatus(.kept, on: kept)
+            var pin = FieldEdits()
+            pin.returnByDate = day(2027, 2, 1)
+            try await store.applyUserEdits(pin, to: pinned)
+
+            var clear = FieldEdits()
+            clear.purchaseDate = .some(nil)
+            for r in [id, kept, pinned] { try await store.applyUserEdits(clear, to: r) }
+
+            let a = try #require(try await store.snapshot(id))
+            #expect(a.returnByDate == nil)
+            #expect(a.returnStatus == .none)
+            let k = try #require(try await store.snapshot(kept))
+            #expect(k.returnByDate != nil) // .kept is never touched
+            #expect(k.returnStatus == .kept)
+            #expect(try await store.snapshot(pinned)?.returnByDate == day(2027, 2, 1))
+        }
+    }
+
+    @Test func deleteMissingIdRemovesOrphanFolder() async throws {
+        try await withStore { store, images in
+            let id = UUID()
+            _ = try images.savePages([makePage()], for: id)
+            try await store.delete(id)
+            #expect(!FileManager.default.fileExists(atPath: images.folder(for: id).path))
+            try await store.delete(id) // already gone: still success
+        }
+    }
+
     @Test func deleteRemovesFilesAndModel() async throws {
         try await withStore { store, images in
             let id = try await store.createReceipt(pages: [makePage()], collection: .personal)
