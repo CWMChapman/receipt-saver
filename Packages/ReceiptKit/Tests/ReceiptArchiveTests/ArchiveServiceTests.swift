@@ -318,12 +318,108 @@ private let sampleTags = [
                 ExtractedFieldValues(merchantName: "TARGET #9", purchaseDate: day(2026, 11, 1)), to: local)
             #expect(try await b.store.snapshot(local)?.returnByDate == nil)
 
-            await #expect(throws: (any Error).self) {
-                try await b.service.importArchive(at: folder)
-            }
+            let summary = try await b.service.importArchive(at: folder)
+            #expect(summary.failed == 1)
             #expect(try await b.store.snapshot(source) == nil)
             #expect(try await b.store.snapshot(local)?.returnByDate
                     == ReturnWindow.returnBy(purchase: day(2026, 11, 1), windowDays: 30, calendar: .current))
+        }
+    }
+
+    // MARK: - Final-review fixes
+
+    // F2: one receipt failing doesn't stop the rest.
+    @Test func unreadableFileMidArchiveContinues() async throws {
+        try await withSides { a, b, exports in
+            var ids: [UUID] = []
+            for _ in 0..<3 {
+                ids.append(try await a.store.createReceipt(pages: [makePage()], collection: .personal))
+            }
+            let folder = try await a.service.export(to: exports, tags: [])
+            // The middle receipt's image folder is a file, so listing it throws.
+            let broken = folder.appendingPathComponent("images/\(ids[1].uuidString)")
+            try FileManager.default.removeItem(at: broken)
+            try Data("x".utf8).write(to: broken)
+
+            let summary = try await b.service.importArchive(at: folder)
+            #expect(summary.added == 2)
+            #expect(summary.failed == 1)
+            #expect(try await b.store.snapshot(ids[0]) != nil)
+            #expect(try await b.store.snapshot(ids[1]) == nil)
+            #expect(try await b.store.snapshot(ids[2]) != nil)
+            #expect(try imageFiles(b.images, ids[2]).count == 2)
+        }
+    }
+
+    // F2: a receipt imported without images gets them from a later, complete archive.
+    @Test func reimportRepairsMissingImages() async throws {
+        try await withSides { a, b, exports in
+            let id = try await a.store.createReceipt(
+                pages: [makePage(gray: 0.2), makePage(gray: 0.8)], collection: .personal)
+            let damaged = try await a.service.export(to: exports, tags: [])
+            try FileManager.default.removeItem(
+                at: damaged.appendingPathComponent("images/\(id.uuidString)/page-1.heic"))
+            #expect(try await b.service.importArchive(at: damaged).added == 1)
+            #expect(try imageFiles(b.images, id).keys.sorted() == ["page-0.heic", "thumbnail.heic"])
+
+            let complete = try await a.service.export(to: exports, tags: [])
+            let summary = try await b.service.importArchive(at: complete)
+            #expect(summary.repaired == 1)
+            #expect(summary.skipped == 0)
+            #expect(try imageFiles(b.images, id) == imageFiles(a.images, id))
+
+            // Nothing left to repair: plain skip.
+            let again = try await b.service.importArchive(at: complete)
+            #expect(again.skipped == 1)
+            #expect(again.repaired == 0)
+        }
+    }
+
+    // F8: file names from the archive are plain names, never paths.
+    @Test func rejectsPathTraversalFileNames() async throws {
+        try await withSides { a, b, exports in
+            let good = try await a.store.createReceipt(pages: [makePage()], collection: .personal)
+            let folder = try await a.service.export(to: exports, tags: [])
+            let manifestURL = folder.appendingPathComponent("receipts.json")
+            var manifest = try ArchiveService.decoder().decode(ArchiveManifest.self, from: Data(contentsOf: manifestURL))
+            let template = try #require(manifest.receipts.first)
+            for name in ["../../evil.heic", "a/b.heic", "..", ".hidden.heic", ""] {
+                var bad = template
+                bad.id = UUID()
+                bad.pageFileNames = ["page-0.heic", name]
+                manifest.receipts.append(bad)
+            }
+            try ArchiveService.encoder().encode(manifest).write(to: manifestURL)
+
+            let summary = try await b.service.importArchive(at: folder)
+            #expect(summary.added == 1)
+            #expect(summary.failed == 5)
+            #expect(try await b.store.allRecords().map(\.id) == [good])
+            #expect(ArchiveService.isPlainFileName("page-0.heic"))
+            #expect(ArchiveService.isPlainFileName("thumbnail.heic"))
+        }
+    }
+
+    // F1: processedAt survives a round trip; an archive without it reads as nil.
+    @Test func processedAtRoundTrips() async throws {
+        try await withSides { a, b, exports in
+            let id = try await a.store.createReceipt(pages: [makePage()], collection: .personal)
+            _ = try await a.store.applyExtracted(ExtractedFieldValues(recognizedText: "TARGET"), to: id)
+            let processedAt = try #require(try await a.store.snapshot(id)?.processedAt)
+            let folder = try await a.service.export(to: exports, tags: [])
+            _ = try await b.service.importArchive(at: folder)
+            #expect(try await b.store.snapshot(id)?.processedAt == processedAt)
+
+            // An older archive has no processedAt key.
+            let manifestURL = folder.appendingPathComponent("receipts.json")
+            var json = try #require(try JSONSerialization.jsonObject(with: Data(contentsOf: manifestURL)) as? [String: Any])
+            var receipts = try #require(json["receipts"] as? [[String: Any]])
+            receipts[0]["processedAt"] = nil
+            json["receipts"] = receipts
+            let data = try JSONSerialization.data(withJSONObject: json)
+            let decoded = try ArchiveService.decoder().decode(ArchiveManifest.self, from: data)
+            #expect(decoded.receipts[0].processedAt == nil)
+            #expect(decoded.receipts[0].recognizedText == "TARGET")
         }
     }
 }

@@ -26,13 +26,23 @@ public struct ArchiveManifest: Codable, Equatable, Sendable {
 public struct ImportSummary: Equatable, Sendable {
     public var added: Int
     public var updated: Int
+    /// The local copy was as new or newer and nothing needed repairing.
     public var skipped: Int
+    /// The local copy was as new or newer, but was missing image files the archive had;
+    /// those were copied in. (Not also counted in `skipped`.)
+    public var repaired: Int
+    /// Receipts that couldn't be imported (unreadable files, invalid file names); the rest
+    /// of the archive was still imported.
+    public var failed: Int
     public var tags: [TagPreference]
 
-    public init(added: Int, updated: Int, skipped: Int, tags: [TagPreference]) {
+    public init(added: Int, updated: Int, skipped: Int, repaired: Int = 0, failed: Int = 0,
+                tags: [TagPreference]) {
         self.added = added
         self.updated = updated
         self.skipped = skipped
+        self.repaired = repaired
+        self.failed = failed
         self.tags = tags
     }
 }
@@ -44,6 +54,8 @@ public enum ArchiveError: Error, Equatable, Sendable {
     case missingManifest
     /// `receipts.json` could not be read or decoded; the detail says why.
     case unreadableManifest(String)
+    /// A receipt names an image file that isn't a plain file name (e.g. "../x").
+    case invalidFileName(String)
 }
 
 /// Exports everything to a self-contained folder and imports such folders back,
@@ -108,34 +120,50 @@ public struct ArchiveService: Sendable {
     /// Imports `receipts.json` from an export folder. Policies first, then receipts, each
     /// matched by id: a new id is added, an existing one is replaced only if the archive's
     /// `modifiedAt` is newer, and anything else is skipped. Image files are copied byte for
-    /// byte, only for added or updated receipts; a receipt whose images are missing from the
-    /// archive is still imported, and an updated receipt keeps its local images unless the
-    /// archive has every page it names. If any policy changed, return-by dates of the other
-    /// local receipts are recomputed afterwards, even if a receipt fails to import.
+    /// byte: an added receipt takes whatever the archive has; an updated receipt keeps its
+    /// local images unless the archive has every page it names; and for any receipt not
+    /// fully copied, page files (and the thumbnail) missing locally are copied in from the
+    /// archive if it has them, so a later complete archive repairs an earlier partial import.
+    ///
+    /// A receipt that fails (unreadable files, a file name that isn't a plain name) is
+    /// counted in `failed` and the rest are still imported. Reads are coordinated
+    /// (`NSFileCoordinator`), and iCloud placeholders are asked to download; a file that is
+    /// still missing counts as absent, not as a failure. If any policy changed, return-by
+    /// dates of the other local receipts are recomputed afterwards, even if a policy fails.
     public func importArchive(at folder: URL) async throws -> ImportSummary {
-        let manifest = try Self.readManifest(in: folder)
+        let manifest = try Self.coordinatedRead(at: folder) { folder in
+            Self.requestDownloads(in: folder)
+            return try Self.readManifest(in: folder)
+        }
 
         var policyChanged = false
-        for policy in manifest.policies {
-            if try await store.importPolicy(policy) != .skipped { policyChanged = true }
+        do {
+            for policy in manifest.policies {
+                if try await store.importPolicy(policy) != .skipped { policyChanged = true }
+            }
+        } catch {
+            // The policies saved so far stay saved and a re-import would skip them, so apply them now.
+            if policyChanged { try? await store.recomputeReturnByForAll() }
+            throw error
         }
 
         var summary = ImportSummary(added: 0, updated: 0, skipped: 0, tags: manifest.tags)
         var importedIDs: Set<UUID> = []
-        do {
-            for record in manifest.receipts {
-                let outcome = try await importReceipt(record, from: folder)
-                switch outcome {
-                case .added: summary.added += 1
-                case .updated: summary.updated += 1
-                case .skipped: summary.skipped += 1
-                }
-                if outcome != .skipped { importedIDs.insert(record.id) }
+        for record in manifest.receipts {
+            let result: ReceiptImportResult
+            do {
+                result = try await importReceipt(record, from: folder)
+            } catch {
+                summary.failed += 1
+                continue
             }
-        } catch {
-            // Policies are already saved and a re-import would skip them, so apply them now.
-            if policyChanged { try? await store.recomputeReturnByForAll(excluding: importedIDs) }
-            throw error
+            switch result {
+            case .added: summary.added += 1
+            case .updated: summary.updated += 1
+            case .skipped: summary.skipped += 1
+            case .repaired: summary.repaired += 1
+            }
+            if result == .added || result == .updated { importedIDs.insert(record.id) }
         }
 
         // After the receipts, so a recompute can't bump a local receipt's modifiedAt
@@ -146,29 +174,111 @@ public struct ArchiveService: Sendable {
         return summary
     }
 
-    private func importReceipt(_ record: ReceiptRecord, from folder: URL) async throws -> ImportOutcome {
+    private enum ReceiptImportResult {
+        case added, updated, skipped, repaired
+    }
+
+    private func importReceipt(_ record: ReceiptRecord, from folder: URL) async throws -> ReceiptImportResult {
+        // Before any path is built from them.
+        for name in record.pageFileNames where !Self.isPlainFileName(name) {
+            throw ArchiveError.invalidFileName(name)
+        }
         let planned = try await store.importOutcome(for: record)
-        guard planned != .skipped else { return .skipped }
+        let source = folder
+            .appendingPathComponent(Self.imagesName, isDirectory: true)
+            .appendingPathComponent(record.id.uuidString, isDirectory: true)
+
+        guard planned != .skipped else {
+            // Keep the local record; only fill in image files it names but lacks.
+            guard let local = try await store.snapshot(record.id) else { return .skipped }
+            let copied = try repairImages(named: local.pageFileNames, of: record.id, from: source)
+            return copied > 0 ? .repaired : .skipped
+        }
 
         // Files first, so a saved record never points at missing images. An added receipt
         // takes whatever the archive has; an updated one keeps its local folder unless the
         // archive's folder is complete, so a damaged archive can't replace good images.
-        let source = folder
-            .appendingPathComponent(Self.imagesName, isDirectory: true)
-            .appendingPathComponent(record.id.uuidString, isDirectory: true)
-        var copied = false
-        if FileManager.default.fileExists(atPath: source.path) {
+        let copied = try Self.coordinatedRead(at: source) { source -> Bool in
+            guard FileManager.default.fileExists(atPath: source.path) else { return false }
+            Self.requestDownloads(in: source)
             let available = Set(try ImageStore.regularFiles(in: source).map(\.lastPathComponent))
-            if planned == .added || record.pageFileNames.allSatisfy(available.contains) {
-                try images.importFiles(from: source, for: record.id)
-                copied = true
-            }
+            guard planned == .added || record.pageFileNames.allSatisfy(available.contains) else { return false }
+            try images.importFiles(from: source, for: record.id)
+            return true
         }
+        let outcome: ImportOutcome
         do {
-            return try await store.importRecord(record)
+            outcome = try await store.importRecord(record)
         } catch {
             if planned == .added, copied { try? images.deleteAll(for: record.id) }
             throw error
+        }
+        if !copied {
+            _ = try repairImages(named: record.pageFileNames, of: record.id, from: source)
+        }
+        switch outcome {
+        case .added: return .added
+        case .updated: return .updated
+        case .skipped: return .skipped
+        }
+    }
+
+    /// Copies the named page files, plus the thumbnail, that the receipt's local folder
+    /// lacks and the archive folder has. Returns how many were copied.
+    private func repairImages(named pageNames: [String], of id: UUID, from source: URL) throws -> Int {
+        let local = images.folder(for: id)
+        let missing = (pageNames + [ImageStore.thumbnailName]).filter {
+            !FileManager.default.fileExists(atPath: local.appendingPathComponent($0).path)
+        }
+        guard !missing.isEmpty else { return 0 }
+        return try Self.coordinatedRead(at: source) { source in
+            guard FileManager.default.fileExists(atPath: source.path) else { return 0 }
+            Self.requestDownloads(in: source)
+            return try images.copyMissingFiles(missing, from: source, for: id)
+        }
+    }
+
+    /// A single path component that names a visible file: not empty, no "/" or NUL, not
+    /// starting with "." (which also rules out "." and ".."). Archive file names must pass
+    /// before they are joined to any path.
+    public static func isPlainFileName(_ name: String) -> Bool {
+        ImageStore.isPlainFileName(name)
+    }
+
+    /// Runs `body` inside a coordinated read of `url` (`.withoutChanges`), so a sync
+    /// provider or another app writing the folder finishes first.
+    static func coordinatedRead<T>(at url: URL, _ body: (URL) throws -> T) throws -> T {
+        var coordinationError: NSError?
+        var result: Result<T, any Error>?
+        NSFileCoordinator(filePresenter: nil).coordinate(
+            readingItemAt: url, options: .withoutChanges, error: &coordinationError
+        ) { url in
+            result = Result { try body(url) }
+        }
+        if let coordinationError { throw coordinationError }
+        guard let result else { throw CocoaError(.fileReadUnknown) }
+        return try result.get()
+    }
+
+    /// For an iCloud Drive folder: asks to download every not-yet-downloaded item directly
+    /// inside it (legacy `.name.icloud` placeholders, and dataless files). Doesn't wait;
+    /// anything still missing when read is treated as absent.
+    static func requestDownloads(in folder: URL) {
+        let fm = FileManager.default
+        guard fm.isUbiquitousItem(at: folder),
+              let names = try? fm.contentsOfDirectory(atPath: folder.path)
+        else { return }
+        for name in names {
+            let url: URL
+            if name.hasPrefix("."), name.hasSuffix(".icloud"), name.count > ".icloud".count + 1 {
+                url = folder.appendingPathComponent(String(name.dropFirst().dropLast(".icloud".count)))
+            } else {
+                url = folder.appendingPathComponent(name)
+                let status = try? url.resourceValues(forKeys: [.ubiquitousItemDownloadingStatusKey])
+                    .ubiquitousItemDownloadingStatus
+                guard status == .notDownloaded else { continue }
+            }
+            try? fm.startDownloadingUbiquitousItem(at: url)
         }
     }
 

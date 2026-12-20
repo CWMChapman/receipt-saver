@@ -13,7 +13,7 @@ import AppKit
 struct SettingsView: View {
     @Environment(AppModel.self) private var app
 
-    @AppStorage("defaultCollection") private var defaultCollection = CollectionID.personal.rawValue
+    @AppStorage(AppModel.defaultCollectionKey) private var defaultCollection = CollectionID.personal.rawValue
     @AppStorage(AppModel.reminderLeadDaysKey) private var leadDays = AppModel.defaultReminderLeadDays
 
     // Tags
@@ -89,13 +89,25 @@ struct SettingsView: View {
         .alert("Import Complete", isPresented: isPresent($importSummary), presenting: importSummary) { _ in
             Button("OK", role: .cancel) {}
         } message: { summary in
-            Text("Added: \(summary.added)\nUpdated: \(summary.updated)\nAlready up to date: \(summary.skipped)")
+            Text(verbatim: Self.importMessage(summary))
         }
         .alert("Something Went Wrong", isPresented: isPresent($errorMessage), presenting: errorMessage) { _ in
             Button("OK", role: .cancel) {}
         } message: { message in
             Text(message)
         }
+    }
+
+    /// The counts, plus lines for restored images and failures only when there were any.
+    private static func importMessage(_ summary: ImportSummary) -> String {
+        var message = String(localized: "Added: \(summary.added)\nUpdated: \(summary.updated)\nAlready up to date: \(summary.skipped)")
+        if summary.repaired > 0 {
+            message += "\n" + String(localized: "Missing images restored: \(summary.repaired)")
+        }
+        if summary.failed > 0 {
+            message += "\n" + String(localized: "Couldn't import: \(summary.failed). Check that the folder is fully downloaded, then import it again.")
+        }
+        return message
     }
 
     // MARK: - Sections
@@ -320,7 +332,8 @@ struct SettingsView: View {
             String(localized: "That folder isn't a Receipt Saver export. Choose the folder named “ReceiptSaver Export” followed by a date.")
         case .unsupportedVersion:
             String(localized: "That export was made by a newer version of Receipt Saver. Update the app, then try again.")
-        case .unreadableManifest:
+        case .unreadableManifest, .invalidFileName:
+            // invalidFileName is counted per receipt in the summary; listed for completeness.
             String(localized: "The export couldn't be read. It may be damaged or incomplete.")
         }
     }

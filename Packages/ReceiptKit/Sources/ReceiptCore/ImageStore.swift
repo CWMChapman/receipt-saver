@@ -39,8 +39,17 @@ public struct ImageStore: Sendable {
         folder(for: id).appendingPathComponent(fileName)
     }
 
+    public static let thumbnailName = "thumbnail.heic"
+
     public func thumbnailURL(for id: UUID) -> URL {
-        url(for: "thumbnail.heic", receipt: id)
+        url(for: Self.thumbnailName, receipt: id)
+    }
+
+    /// A single path component naming a visible file: not empty, no "/" or NUL, and not
+    /// starting with "." (so never "." or ".."). Names from outside (archives) must pass
+    /// before they are joined to a path.
+    public static func isPlainFileName(_ name: String) -> Bool {
+        !name.isEmpty && !name.hasPrefix(".") && !name.contains("/") && !name.contains("\0")
     }
 
     /// Writes `page-0.heic` ... and `thumbnail.heic`; returns the page file names.
@@ -93,6 +102,32 @@ public struct ImageStore: Sendable {
             try? fm.removeItem(at: staging)
             throw error
         }
+    }
+
+    /// Copies, byte for byte, each of `names` that the receipt's folder lacks and that
+    /// `source` has as a regular file. Each file is copied under a hidden name and then
+    /// renamed, so a failure never leaves a partial file. Names that aren't plain file
+    /// names are ignored. Returns how many files were copied.
+    public func copyMissingFiles(_ names: [String], from source: URL, for id: UUID) throws -> Int {
+        let fm = FileManager.default
+        let dest = folder(for: id)
+        let available = Set(try Self.regularFiles(in: source).map(\.lastPathComponent))
+        var copied = 0
+        for name in Set(names).sorted()
+        where Self.isPlainFileName(name) && available.contains(name)
+            && !fm.fileExists(atPath: dest.appendingPathComponent(name).path) {
+            try fm.createDirectory(at: dest, withIntermediateDirectories: true)
+            let staging = dest.appendingPathComponent(".import-\(UUID().uuidString)")
+            do {
+                try fm.copyItem(at: source.appendingPathComponent(name), to: staging)
+                try fm.moveItem(at: staging, to: dest.appendingPathComponent(name))
+            } catch {
+                try? fm.removeItem(at: staging)
+                throw error
+            }
+            copied += 1
+        }
+        return copied
     }
 
     /// The regular (non-hidden, non-symlink) files directly inside `folder`, by name.
