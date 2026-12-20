@@ -1,0 +1,231 @@
+import CoreGraphics
+import Foundation
+import SwiftData
+import Testing
+@testable import ReceiptCore
+
+private func makePage(gray: CGFloat = 0.5) -> CGImage {
+    let ctx = CGContext(
+        data: nil, width: 60, height: 120, bitsPerComponent: 8, bytesPerRow: 0,
+        space: CGColorSpaceCreateDeviceRGB(),
+        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+    ctx.setFillColor(CGColor(gray: gray, alpha: 1))
+    ctx.fill(CGRect(x: 0, y: 0, width: 60, height: 120))
+    return ctx.makeImage()!
+}
+
+/// An in-memory container plus an ImageStore on a unique temp folder, removed afterwards.
+private func withStore(_ body: (ReceiptStore, ImageStore) async throws -> Void) async throws {
+    let root = FileManager.default.temporaryDirectory
+        .appendingPathComponent("ReceiptStoreTests-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: root) }
+    let images = ImageStore(root: root)
+    let store = ReceiptStore(modelContainer: try makeModelContainer(inMemory: true), imageStore: images)
+    try await body(store, images)
+}
+
+private func day(_ y: Int, _ m: Int, _ d: Int) -> Date {
+    Calendar.current.date(from: DateComponents(year: y, month: m, day: d, hour: 12))!
+}
+
+@Suite struct ReceiptStoreTests {
+    @Test func createSavesImagesThenModel() async throws {
+        try await withStore { store, images in
+            let pages = [makePage(), makePage(gray: 0.2)]
+            let id = try await store.createReceipt(pages: pages, collection: .personal)
+            let record = try #require(try await store.snapshot(id))
+            #expect(record.id == id)
+            #expect(record.needsReview)
+            #expect(record.collection == .personal)
+            #expect(record.pageFileNames.count == pages.count)
+            for name in record.pageFileNames {
+                #expect(FileManager.default.fileExists(atPath: images.url(for: name, receipt: id).path))
+            }
+        }
+    }
+
+    @Test func userEditBlocksExtraction() async throws {
+        try await withStore { store, _ in
+            let id = try await store.createReceipt(pages: [makePage()], collection: .personal)
+            var edits = FieldEdits()
+            edits.merchantName = "Costco"
+            try await store.applyUserEdits(edits, to: id)
+            let applied = try await store.applyExtracted(
+                ExtractedFieldValues(merchantName: "COSTCO WHOLESALE", total: 12.5), to: id)
+            #expect(applied)
+            let record = try #require(try await store.snapshot(id))
+            #expect(record.merchantName == "Costco")
+            #expect(record.total == 12.5)
+            #expect(record.userEditedFields.contains(ReceiptField.merchantName.rawValue))
+        }
+    }
+
+    @Test func extractionAppliesToUneditedFields() async throws {
+        try await withStore { store, _ in
+            let id = try await store.createReceipt(pages: [makePage()], collection: .personal)
+            let barcode = DetectedBarcode(symbology: "code128", payload: "123", pageIndex: 0,
+                                          boundingBox: CGRect(x: 0, y: 0, width: 0.5, height: 0.1))
+            let applied = try await store.applyExtracted(ExtractedFieldValues(
+                merchantName: "Trader Joe's", merchantAddress: "1 Main St",
+                purchaseDate: day(2026, 12, 1), total: 42, currencyCode: "USD",
+                recognizedText: "TRADER JOES", barcodes: [barcode],
+                latitude: 40.1, longitude: -73.2), to: id)
+            #expect(applied)
+            let r = try #require(try await store.snapshot(id))
+            #expect(r.merchantName == "Trader Joe's")
+            #expect(r.merchantAddress == "1 Main St")
+            #expect(r.purchaseDate == day(2026, 12, 1))
+            #expect(r.total == 42)
+            #expect(r.recognizedText == "TRADER JOES")
+            #expect(r.barcodes == [barcode])
+            #expect(r.latitude == 40.1 && r.longitude == -73.2)
+            #expect(r.userEditedFields.isEmpty)
+            #expect(r.needsReview) // only markReviewed clears it
+            #expect(r.returnByDate == nil) // no policy for this store
+        }
+    }
+
+    @Test func settingWindowAppliesToOtherOpenReceipts() async throws {
+        try await withStore { store, _ in
+            let a = try await store.createReceipt(pages: [makePage()], collection: .personal)
+            let b = try await store.createReceipt(pages: [makePage()], collection: .family)
+            _ = try await store.applyExtracted(
+                ExtractedFieldValues(merchantName: "TARGET #1234", purchaseDate: day(2026, 12, 1)), to: a)
+            _ = try await store.applyExtracted(
+                ExtractedFieldValues(merchantName: "Target Store T-99", purchaseDate: day(2026, 11, 1)), to: b)
+
+            try await store.setReturnWindow(days: 90, forMerchantOf: a)
+
+            let ra = try #require(try await store.snapshot(a))
+            let rb = try #require(try await store.snapshot(b))
+            #expect(ra.returnByDate == ReturnWindow.returnBy(purchase: day(2026, 12, 1), windowDays: 90, calendar: .current))
+            #expect(rb.returnByDate == ReturnWindow.returnBy(purchase: day(2026, 11, 1), windowDays: 90, calendar: .current))
+            #expect(ra.returnStatus == .open && rb.returnStatus == .open)
+
+            // A later extraction for a new Target receipt picks up the stored policy.
+            let c = try await store.createReceipt(pages: [makePage()], collection: .personal)
+            _ = try await store.applyExtracted(
+                ExtractedFieldValues(merchantName: "target", purchaseDate: day(2026, 12, 10)), to: c)
+            let rc = try #require(try await store.snapshot(c))
+            #expect(rc.returnByDate == ReturnWindow.returnBy(purchase: day(2026, 12, 10), windowDays: 90, calendar: .current))
+            #expect(rc.returnStatus == .open)
+        }
+    }
+
+    @Test func settingWindowSkipsUserEditedAndClosedReceipts() async throws {
+        try await withStore { store, _ in
+            let a = try await store.createReceipt(pages: [makePage()], collection: .personal)
+            let edited = try await store.createReceipt(pages: [makePage()], collection: .personal)
+            let returned = try await store.createReceipt(pages: [makePage()], collection: .personal)
+            for id in [a, edited, returned] {
+                _ = try await store.applyExtracted(
+                    ExtractedFieldValues(merchantName: "Target", purchaseDate: day(2026, 12, 1)), to: id)
+            }
+            var edits = FieldEdits()
+            edits.returnByDate = day(2027, 1, 5)
+            try await store.applyUserEdits(edits, to: edited)
+            try await store.setReturnStatus(.returned, on: returned)
+
+            try await store.setReturnWindow(days: 30, forMerchantOf: a)
+
+            #expect(try await store.snapshot(edited)?.returnByDate == day(2027, 1, 5))
+            let r = try #require(try await store.snapshot(returned))
+            #expect(r.returnByDate == nil)
+            #expect(r.returnStatus == .returned)
+
+            // Updating the window updates the same policy rather than adding another.
+            try await store.setReturnWindow(days: 60, forMerchantOf: a)
+            #expect(try await store.snapshot(a)?.returnByDate
+                    == ReturnWindow.returnBy(purchase: day(2026, 12, 1), windowDays: 60, calendar: .current))
+            #expect(try await store.policyCount() == 1)
+        }
+    }
+
+    @Test func setReturnWindowWithoutMerchantThrows() async throws {
+        try await withStore { store, _ in
+            let id = try await store.createReceipt(pages: [makePage()], collection: .personal)
+            await #expect(throws: ReceiptStoreError.noMerchant) {
+                try await store.setReturnWindow(days: 30, forMerchantOf: id)
+            }
+        }
+    }
+
+    @Test func purchaseDateEditRecomputesReturnBy() async throws {
+        try await withStore { store, _ in
+            let id = try await store.createReceipt(pages: [makePage()], collection: .personal)
+            _ = try await store.applyExtracted(
+                ExtractedFieldValues(merchantName: "Target", purchaseDate: day(2026, 12, 1)), to: id)
+            try await store.setReturnWindow(days: 30, forMerchantOf: id)
+            var edits = FieldEdits()
+            edits.purchaseDate = day(2026, 12, 5)
+            edits.notes = "gift"
+            try await store.applyUserEdits(edits, to: id)
+            let r = try #require(try await store.snapshot(id))
+            #expect(r.returnByDate == ReturnWindow.returnBy(purchase: day(2026, 12, 5), windowDays: 30, calendar: .current))
+            #expect(r.notes == "gift")
+            #expect(r.userEditedFields == [ReceiptField.purchaseDate.rawValue])
+
+            var clear = FieldEdits()
+            clear.notes = .some(nil)
+            try await store.applyUserEdits(clear, to: id)
+            #expect(try await store.snapshot(id)?.notes == nil)
+        }
+    }
+
+    @Test func deleteRemovesFilesAndModel() async throws {
+        try await withStore { store, images in
+            let id = try await store.createReceipt(pages: [makePage()], collection: .personal)
+            #expect(FileManager.default.fileExists(atPath: images.folder(for: id).path))
+            try await store.delete(id)
+            #expect(try await store.snapshot(id) == nil)
+            #expect(!FileManager.default.fileExists(atPath: images.folder(for: id).path))
+        }
+    }
+
+    @Test func applyExtractedOnDeletedReturnsFalse() async throws {
+        try await withStore { store, images in
+            let id = try await store.createReceipt(pages: [makePage()], collection: .personal)
+            try await store.delete(id)
+            let applied = try await store.applyExtracted(ExtractedFieldValues(merchantName: "Target"), to: id)
+            #expect(!applied)
+            #expect(try await store.snapshot(id) == nil)
+            #expect(!FileManager.default.fileExists(atPath: images.folder(for: id).path))
+        }
+    }
+
+    @Test func simpleSettersUpdateRecord() async throws {
+        try await withStore { store, _ in
+            let id = try await store.createReceipt(pages: [makePage()], collection: .personal)
+            let before = try #require(try await store.snapshot(id)).modifiedAt
+            try await store.setTags(["HSA", "Tax"], on: id)
+            try await store.setPreferredBarcode(index: 1, on: id)
+            try await store.move(id, to: .family)
+            try await store.markReviewed(id)
+            let r = try #require(try await store.snapshot(id))
+            #expect(r.tagNames == ["HSA", "Tax"])
+            #expect(r.preferredBarcodeIndex == 1)
+            #expect(r.collection == .family)
+            #expect(!r.needsReview)
+            #expect(r.modifiedAt >= before)
+        }
+    }
+
+    @Test func missingReceiptThrowsNotFound() async throws {
+        try await withStore { store, _ in
+            await #expect(throws: ReceiptStoreError.notFound) {
+                try await store.setTags(["HSA"], on: UUID())
+            }
+        }
+    }
+
+    @Test func recordRoundTripsThroughJSON() async throws {
+        try await withStore { store, _ in
+            let id = try await store.createReceipt(pages: [makePage()], collection: .personal)
+            _ = try await store.applyExtracted(
+                ExtractedFieldValues(merchantName: "Target", purchaseDate: day(2026, 12, 1), total: Decimal(string: "9.99")), to: id)
+            let record = try #require(try await store.snapshot(id))
+            let decoded = try JSONDecoder().decode(ReceiptRecord.self, from: JSONEncoder().encode(record))
+            #expect(decoded == record)
+        }
+    }
+}

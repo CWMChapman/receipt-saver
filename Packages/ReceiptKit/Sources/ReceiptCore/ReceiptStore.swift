@@ -1,0 +1,264 @@
+import CoreGraphics
+import Foundation
+import SwiftData
+
+public enum ReceiptStoreError: Error, Equatable, Sendable {
+    /// No receipt with that id (it may have been deleted).
+    case notFound
+    /// A return window needs a store name, and the receipt has none.
+    case noMerchant
+    /// Return windows are zero or more days.
+    case invalidWindowDays
+}
+
+/// A user's edits to a receipt. For each field, `nil` means "no change" and
+/// `.some(nil)` means "clear it". Every field set here except `notes` is
+/// recorded in `userEditedFields`, so later extraction never overwrites it.
+public struct FieldEdits: Sendable, Equatable {
+    public struct Coordinate: Sendable, Equatable, Codable {
+        public var latitude: Double
+        public var longitude: Double
+
+        public init(latitude: Double, longitude: Double) {
+            self.latitude = latitude
+            self.longitude = longitude
+        }
+    }
+
+    public var merchantName: String??
+    public var merchantAddress: String??
+    public var purchaseDate: Date??
+    public var total: Decimal??
+    /// Clearing resets it to "USD" (the model's default), since the model requires a value.
+    public var currencyCode: String??
+    public var returnByDate: Date??
+    /// Marks `ReceiptField.location`.
+    public var location: Coordinate??
+    /// Not a `ReceiptField`; editing it does not touch `userEditedFields`.
+    public var notes: String??
+
+    public init() {}
+}
+
+/// The only writer of receipts, policies and receipt images.
+///
+/// Conforms to `ModelActor` by hand rather than with `@ModelActor`: the macro also
+/// generates `init(modelContainer:)`, which can't initialize `imageStore`.
+/// The members below are exactly what the macro would generate.
+public actor ReceiptStore: ModelActor {
+    public nonisolated let modelExecutor: any ModelExecutor
+    public nonisolated let modelContainer: ModelContainer
+    private let imageStore: ImageStore
+
+    public init(modelContainer: ModelContainer, imageStore: ImageStore) {
+        self.modelExecutor = DefaultSerialModelExecutor(modelContext: ModelContext(modelContainer))
+        self.modelContainer = modelContainer
+        self.imageStore = imageStore
+    }
+
+    // MARK: - Create / delete
+
+    /// Saves the page images first, then inserts the receipt with `needsReview = true`.
+    /// If the insert fails, the images are removed again.
+    public func createReceipt(pages: [CGImage], collection: CollectionID) async throws -> UUID {
+        let id = UUID()
+        let names = try imageStore.savePages(pages, for: id)
+        do {
+            let receipt = Receipt()
+            receipt.id = id
+            receipt.collection = collection
+            receipt.pageFileNames = names
+            receipt.needsReview = true
+            modelContext.insert(receipt)
+            try save()
+        } catch {
+            try? imageStore.deleteAll(for: id)
+            throw error
+        }
+        return id
+    }
+
+    /// Deletes the model (saved first), then its image folder. A crash between the two
+    /// leaves an orphan folder, never a receipt with missing images.
+    public func delete(_ id: UUID) async throws {
+        let receipt = try existing(id)
+        modelContext.delete(receipt)
+        try save()
+        try imageStore.deleteAll(for: id)
+    }
+
+    // MARK: - Field values
+
+    public func applyUserEdits(_ edits: FieldEdits, to id: UUID) async throws {
+        let r = try existing(id)
+        var edited: [ReceiptField] = []
+        if let v = edits.merchantName { r.merchantName = v; edited.append(.merchantName) }
+        if let v = edits.merchantAddress { r.merchantAddress = v; edited.append(.merchantAddress) }
+        if let v = edits.purchaseDate { r.purchaseDate = v; edited.append(.purchaseDate) }
+        if let v = edits.total { r.total = v; edited.append(.total) }
+        if let v = edits.currencyCode { r.currencyCode = v ?? "USD"; edited.append(.currencyCode) }
+        if let v = edits.returnByDate { r.returnByDate = v; edited.append(.returnByDate) }
+        if let v = edits.location {
+            r.latitude = v?.latitude
+            r.longitude = v?.longitude
+            edited.append(.location)
+        }
+        if let v = edits.notes { r.notes = v }
+        for field in edited where !r.userEditedFields.contains(field.rawValue) {
+            r.userEditedFields.append(field.rawValue)
+        }
+        if edits.purchaseDate != nil || edits.merchantName != nil {
+            applyBestPolicy(to: r, from: try allPolicies())
+        }
+        r.modifiedAt = .now
+        try save()
+    }
+
+    /// Applies extracted values, skipping fields the user edited. Returns false if
+    /// the receipt no longer exists (e.g. deleted while processing). Does not clear
+    /// `needsReview`.
+    public func applyExtracted(_ fields: ExtractedFieldValues, to id: UUID) async throws -> Bool {
+        guard let r = try fetch(id) else { return false }
+        let edited = Set(r.userEditedFields.compactMap(ReceiptField.init(rawValue:)))
+        if let v = fields.merchantName, !edited.contains(.merchantName) { r.merchantName = v }
+        if let v = fields.merchantAddress, !edited.contains(.merchantAddress) { r.merchantAddress = v }
+        if let v = fields.purchaseDate, !edited.contains(.purchaseDate) { r.purchaseDate = v }
+        if let v = fields.total, !edited.contains(.total) { r.total = v }
+        if let v = fields.currencyCode, !edited.contains(.currencyCode) { r.currencyCode = v }
+        if let lat = fields.latitude, let lon = fields.longitude, !edited.contains(.location) {
+            r.latitude = lat
+            r.longitude = lon
+        }
+        if let v = fields.recognizedText { r.recognizedText = v }
+        if let v = fields.barcodes { r.barcodes = v }
+        applyBestPolicy(to: r, from: try allPolicies())
+        r.modifiedAt = .now
+        try save()
+        return true
+    }
+
+    // MARK: - Simple setters
+
+    public func setTags(_ names: [String], on id: UUID) async throws {
+        try update(id) { $0.tagNames = names }
+    }
+
+    public func setReturnStatus(_ s: ReturnStatus, on id: UUID) async throws {
+        try update(id) { $0.returnStatus = s }
+    }
+
+    public func setPreferredBarcode(index: Int?, on id: UUID) async throws {
+        try update(id) { $0.preferredBarcodeIndex = index }
+    }
+
+    public func move(_ id: UUID, to collection: CollectionID) async throws {
+        try update(id) { $0.collection = collection }
+    }
+
+    public func markReviewed(_ id: UUID) async throws {
+        try update(id) { $0.needsReview = false }
+    }
+
+    // MARK: - Store policies
+
+    /// Upserts the policy for this receipt's store in the receipt's collection, then
+    /// recomputes return-by for every open (or not yet tracked) receipt from that store,
+    /// in any collection, whose return-by date the user hasn't edited.
+    public func setReturnWindow(days: Int, forMerchantOf id: UUID) async throws {
+        guard days >= 0 else { throw ReceiptStoreError.invalidWindowDays }
+        let r = try existing(id)
+        let key = MerchantNameNormalizer.normalize(r.merchantName ?? "")
+        guard !key.isEmpty else { throw ReceiptStoreError.noMerchant }
+
+        let now = Date.now
+        let collectionRaw = r.collectionIDRaw
+        let existingPolicy = try allPolicies().first {
+            $0.collectionIDRaw == collectionRaw && $0.normalizedMerchantName == key
+        }
+        let policy = existingPolicy ?? {
+            let p = MerchantPolicy()
+            p.collectionIDRaw = collectionRaw
+            p.normalizedMerchantName = key
+            modelContext.insert(p)
+            return p
+        }()
+        policy.returnWindowDays = days
+        policy.modifiedAt = now
+
+        let candidates = try modelContext.fetch(FetchDescriptor<Receipt>(
+            predicate: #Predicate { $0.merchantName != nil && $0.purchaseDate != nil }))
+        for receipt in candidates
+        where MerchantNameNormalizer.normalize(receipt.merchantName ?? "") == key {
+            if apply(days: days, to: receipt) { receipt.modifiedAt = now }
+        }
+        try save()
+    }
+
+    // MARK: - Reads
+
+    public func snapshot(_ id: UUID) async throws -> ReceiptRecord? {
+        try fetch(id).map(ReceiptRecord.init)
+    }
+
+    /// For tests.
+    func policyCount() throws -> Int {
+        try modelContext.fetchCount(FetchDescriptor<MerchantPolicy>())
+    }
+
+    // MARK: - Private
+
+    private func fetch(_ id: UUID) throws -> Receipt? {
+        var descriptor = FetchDescriptor<Receipt>(predicate: #Predicate { $0.id == id })
+        descriptor.fetchLimit = 1
+        return try modelContext.fetch(descriptor).first
+    }
+
+    private func existing(_ id: UUID) throws -> Receipt {
+        guard let r = try fetch(id) else { throw ReceiptStoreError.notFound }
+        return r
+    }
+
+    private func update(_ id: UUID, _ change: (Receipt) -> Void) throws {
+        let r = try existing(id)
+        change(r)
+        r.modifiedAt = .now
+        try save()
+    }
+
+    private func allPolicies() throws -> [MerchantPolicy] {
+        try modelContext.fetch(FetchDescriptor<MerchantPolicy>())
+    }
+
+    /// Sets return-by from the best policy for the receipt's store, if there is one.
+    private func applyBestPolicy(to r: Receipt, from policies: [MerchantPolicy]) {
+        guard let merchant = r.merchantName,
+              let policy = ReturnWindow.bestPolicy(for: merchant, in: policies)
+        else { return }
+        apply(days: policy.returnWindowDays, to: r)
+    }
+
+    /// Sets return-by = purchase date + `days` when the receipt has a purchase date,
+    /// is open or untracked, and its return-by isn't user-edited. Untracked becomes open.
+    /// Returns whether it changed anything.
+    @discardableResult
+    private func apply(days: Int, to r: Receipt) -> Bool {
+        guard let purchase = r.purchaseDate,
+              r.returnStatus == .none || r.returnStatus == .open,
+              !r.userEditedFields.contains(ReceiptField.returnByDate.rawValue)
+        else { return false }
+        r.returnByDate = ReturnWindow.returnBy(purchase: purchase, windowDays: days, calendar: .current)
+        if r.returnStatus == .none { r.returnStatus = .open }
+        return true
+    }
+
+    /// Saves, or discards the unsaved changes and rethrows, so a failed write never
+    /// lingers in the context to be saved by a later call.
+    private func save() throws {
+        do {
+            try modelContext.save()
+        } catch {
+            modelContext.rollback()
+            throw error
+        }
+    }
+}
