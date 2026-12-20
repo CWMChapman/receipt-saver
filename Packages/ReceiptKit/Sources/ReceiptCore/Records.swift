@@ -47,6 +47,31 @@ public struct ReceiptRecord: Codable, Equatable, Sendable {
         userEditedFields = receipt.userEditedFields
         tagNames = receipt.tagNames
     }
+
+    /// Copies every field, `id` and timestamps included, onto the model.
+    func write(to receipt: Receipt) {
+        receipt.id = id
+        receipt.collection = collection
+        receipt.createdAt = createdAt
+        receipt.modifiedAt = modifiedAt
+        receipt.purchaseDate = purchaseDate
+        receipt.merchantName = merchantName
+        receipt.merchantAddress = merchantAddress
+        receipt.latitude = latitude
+        receipt.longitude = longitude
+        receipt.total = total
+        receipt.currencyCode = currencyCode
+        receipt.recognizedText = recognizedText
+        receipt.pageFileNames = pageFileNames
+        receipt.barcodes = barcodes
+        receipt.preferredBarcodeIndex = preferredBarcodeIndex
+        receipt.returnByDate = returnByDate
+        receipt.returnStatus = returnStatus
+        receipt.notes = notes
+        receipt.needsReview = needsReview
+        receipt.userEditedFields = userEditedFields
+        receipt.tagNames = tagNames
+    }
 }
 
 /// A plain, Sendable copy of a `MerchantPolicy`.
@@ -65,5 +90,15 @@ public struct MerchantPolicyRecord: Codable, Equatable, Sendable {
         modifiedAt = policy.modifiedAt
         normalizedMerchantName = policy.normalizedMerchantName
         returnWindowDays = policy.returnWindowDays
+    }
+
+    /// Copies every field, `id` and timestamps included, onto the model.
+    func write(to policy: MerchantPolicy) {
+        policy.id = id
+        policy.collection = collection
+        policy.createdAt = createdAt
+        policy.modifiedAt = modifiedAt
+        policy.normalizedMerchantName = normalizedMerchantName
+        policy.returnWindowDays = returnWindowDays
     }
 }

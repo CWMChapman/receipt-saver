@@ -352,4 +352,140 @@ private func day(_ y: Int, _ m: Int, _ d: Int) -> Date {
             #expect(decoded == record)
         }
     }
+
+    // MARK: - Archive import (Ruling R17)
+
+    /// A receipt with most fields set, read back as a record from its own store.
+    private func sampleRecord(in store: ReceiptStore) async throws -> ReceiptRecord {
+        let id = try await store.createReceipt(pages: [makePage()], collection: .family)
+        _ = try await store.applyExtracted(ExtractedFieldValues(
+            merchantName: "Target", merchantAddress: "1 Main St", purchaseDate: day(2026, 12, 1),
+            total: Decimal(string: "42.18"), currencyCode: "USD", recognizedText: "TARGET",
+            barcodes: [DetectedBarcode(symbology: "qr", payload: "abc", pageIndex: 0,
+                                       boundingBox: CGRect(x: 0.1, y: 0.2, width: 0.3, height: 0.4))],
+            latitude: 1.5, longitude: -2.5), to: id)
+        var edits = FieldEdits()
+        edits.returnByDate = day(2027, 1, 2)
+        edits.notes = "keep box"
+        try await store.applyUserEdits(edits, to: id)
+        try await store.setTags(["HSA", "Tax"], on: id)
+        return try #require(try await store.snapshot(id))
+    }
+
+    @Test func importRecordInsertsVerbatimKeepingTimestamps() async throws {
+        try await withStore { source, _ in
+            var record = try await sampleRecord(in: source)
+            record.createdAt = Date(timeIntervalSinceReferenceDate: 800_000_000.123456)
+            record.modifiedAt = Date(timeIntervalSinceReferenceDate: 800_000_100.654321)
+            try await withStore { store, _ async throws in
+                #expect(try await store.importRecord(record) == .added)
+                #expect(try await store.snapshot(record.id) == record)
+                #expect(try await store.allRecords() == [record])
+            }
+        }
+    }
+
+    @Test func importRecordNewerUpdates() async throws {
+        try await withStore { store, _ in
+            let record = try await sampleRecord(in: store)
+            var newer = record
+            newer.notes = "from archive"
+            newer.tagNames = ["Warranty"]
+            newer.returnStatus = .returned
+            newer.modifiedAt = record.modifiedAt.addingTimeInterval(10)
+            #expect(try await store.importRecord(newer) == .updated)
+            #expect(try await store.snapshot(record.id) == newer)
+            #expect(try await store.allRecords().count == 1)
+        }
+    }
+
+    @Test func importRecordOlderOrEqualSkips() async throws {
+        try await withStore { store, _ in
+            let record = try await sampleRecord(in: store)
+            #expect(try await store.importRecord(record) == .skipped)
+            var older = record
+            older.notes = "stale"
+            older.modifiedAt = record.modifiedAt.addingTimeInterval(-10)
+            #expect(try await store.importRecord(older) == .skipped)
+            #expect(try await store.snapshot(record.id) == record)
+            #expect(try await store.allRecords().count == 1)
+        }
+    }
+
+    @Test func importPolicyMatchesByIdNewerWins() async throws {
+        try await withStore { source, _ in
+            let id = try await source.createReceipt(pages: [makePage()], collection: .personal)
+            _ = try await source.applyExtracted(
+                ExtractedFieldValues(merchantName: "Target", purchaseDate: day(2026, 12, 1)), to: id)
+            try await source.setReturnWindow(days: 30, forMerchantOf: id)
+            let policy = try #require(try await source.allPolicies().first)
+
+            try await withStore { store, _ async throws in
+                #expect(try await store.importPolicy(policy) == .added)
+                #expect(try await store.allPolicies() == [policy])
+                #expect(try await store.importPolicy(policy) == .skipped)
+                var older = policy
+                older.returnWindowDays = 5
+                older.modifiedAt = policy.modifiedAt.addingTimeInterval(-1)
+                #expect(try await store.importPolicy(older) == .skipped)
+                var newer = policy
+                newer.returnWindowDays = 90
+                newer.modifiedAt = policy.modifiedAt.addingTimeInterval(1)
+                #expect(try await store.importPolicy(newer) == .updated)
+                #expect(try await store.allPolicies() == [newer])
+            }
+        }
+    }
+
+    @Test func importOutcomePreviewMatchesImport() async throws {
+        try await withStore { store, _ in
+            let record = try await sampleRecord(in: store)
+            #expect(try await store.importOutcome(for: record) == .skipped)
+            var newer = record
+            newer.modifiedAt = record.modifiedAt.addingTimeInterval(1)
+            #expect(try await store.importOutcome(for: newer) == .updated)
+            var other = record
+            other.id = UUID()
+            #expect(try await store.importOutcome(for: other) == .added)
+            // A preview writes nothing.
+            #expect(try await store.allRecords() == [record])
+        }
+    }
+
+    @Test func recomputeAppliesImportedPolicyToLocalReceipts() async throws {
+        try await withStore { source, _ in
+            let s = try await source.createReceipt(pages: [makePage()], collection: .personal)
+            _ = try await source.applyExtracted(
+                ExtractedFieldValues(merchantName: "Target", purchaseDate: day(2026, 12, 1)), to: s)
+            try await source.setReturnWindow(days: 30, forMerchantOf: s)
+            let policy = try #require(try await source.allPolicies().first)
+
+            try await withStore { store, _ async throws in
+                let local = try await store.createReceipt(pages: [makePage()], collection: .personal)
+                _ = try await store.applyExtracted(
+                    ExtractedFieldValues(merchantName: "TARGET #1234", purchaseDate: day(2026, 11, 1)), to: local)
+                let excluded = try await store.createReceipt(pages: [makePage()], collection: .personal)
+                _ = try await store.applyExtracted(
+                    ExtractedFieldValues(merchantName: "Target", purchaseDate: day(2026, 11, 1)), to: excluded)
+                let excludedBefore = try #require(try await store.snapshot(excluded))
+                let before = try #require(try await store.snapshot(local))
+                #expect(before.returnByDate == nil)
+
+                #expect(try await store.importPolicy(policy) == .added)
+                try await store.recomputeReturnByForAll(excluding: [excluded])
+
+                let after = try #require(try await store.snapshot(local))
+                #expect(after.returnByDate
+                        == ReturnWindow.returnBy(purchase: day(2026, 11, 1), windowDays: 30, calendar: .current))
+                #expect(after.returnStatus == .open)
+                #expect(after.modifiedAt > before.modifiedAt)
+                #expect(try await store.snapshot(excluded) == excludedBefore)
+
+                // Nothing changes on a second pass, so nothing is bumped.
+                try await store.recomputeReturnByForAll()
+                let again = try #require(try await store.snapshot(local))
+                #expect(again == after)
+            }
+        }
+    }
 }

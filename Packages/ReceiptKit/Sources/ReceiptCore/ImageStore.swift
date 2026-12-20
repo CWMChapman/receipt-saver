@@ -71,6 +71,42 @@ public struct ImageStore: Sendable {
         try FileManager.default.removeItem(at: dir)
     }
 
+    /// Replaces the receipt's folder with byte-for-byte copies of the regular files directly
+    /// inside `source` (no re-encoding). The copies are staged in a hidden sibling folder and
+    /// swapped in at the end, so a failure leaves the old folder (or none) untouched.
+    public func importFiles(from source: URL, for id: UUID) throws {
+        let fm = FileManager.default
+        try fm.createDirectory(at: root, withIntermediateDirectories: true)
+        let staging = root.appendingPathComponent(".import-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: staging, withIntermediateDirectories: false)
+        do {
+            for file in try Self.regularFiles(in: source) {
+                try fm.copyItem(at: file, to: staging.appendingPathComponent(file.lastPathComponent))
+            }
+            let dest = folder(for: id)
+            if fm.fileExists(atPath: dest.path) {
+                _ = try fm.replaceItemAt(dest, withItemAt: staging)
+            } else {
+                try fm.moveItem(at: staging, to: dest)
+            }
+        } catch {
+            try? fm.removeItem(at: staging)
+            throw error
+        }
+    }
+
+    /// The regular (non-hidden, non-symlink) files directly inside `folder`, by name.
+    public static func regularFiles(in folder: URL) throws -> [URL] {
+        let keys: Set<URLResourceKey> = [.isRegularFileKey, .isSymbolicLinkKey]
+        return try FileManager.default
+            .contentsOfDirectory(at: folder, includingPropertiesForKeys: Array(keys), options: [.skipsHiddenFiles])
+            .filter {
+                let values = try $0.resourceValues(forKeys: keys)
+                return values.isRegularFile == true && values.isSymbolicLink != true
+            }
+            .sorted { $0.lastPathComponent < $1.lastPathComponent }
+    }
+
     // MARK: - Private
 
     private func write(_ image: CGImage, to url: URL) throws {

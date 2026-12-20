@@ -11,6 +11,16 @@ public enum ReceiptStoreError: Error, Equatable, Sendable {
     case invalidWindowDays
 }
 
+/// What importing one archived record did.
+public enum ImportOutcome: Sendable, Equatable {
+    /// No local record had that id; it was inserted.
+    case added
+    /// The local record was older; it was overwritten.
+    case updated
+    /// The local record was as new or newer; it was kept.
+    case skipped
+}
+
 /// A user's edits to a receipt. For each field, `nil` means "no change" and
 /// `.some(nil)` means "clear it". Every field set here except `notes` is
 /// recorded in `userEditedFields`, so later extraction never overwrites it.
@@ -107,7 +117,7 @@ public actor ReceiptStore: ModelActor {
             r.userEditedFields.append(field.rawValue)
         }
         if edits.purchaseDate != nil || edits.merchantName != nil {
-            recomputeReturnBy(r, from: try allPolicies())
+            recomputeReturnBy(r, from: try policyModels())
         }
         // A user-set return-by is tracked; clearing it stops tracking. Never touches .returned/.kept.
         if let v = edits.returnByDate {
@@ -140,7 +150,7 @@ public actor ReceiptStore: ModelActor {
             if let i = r.preferredBarcodeIndex, !v.indices.contains(i) { r.preferredBarcodeIndex = nil }
         }
         if r.merchantName != before.merchant || r.purchaseDate != before.date {
-            recomputeReturnBy(r, from: try allPolicies())
+            recomputeReturnBy(r, from: try policyModels())
         }
         r.modifiedAt = .now
         try save()
@@ -182,7 +192,7 @@ public actor ReceiptStore: ModelActor {
 
         let now = Date.now
         let collectionRaw = r.collectionIDRaw
-        let existingPolicy = try allPolicies().first {
+        let existingPolicy = try policyModels().first {
             $0.collectionIDRaw == collectionRaw && $0.normalizedMerchantName == key
         }
         let policy = existingPolicy ?? {
@@ -210,6 +220,93 @@ public actor ReceiptStore: ModelActor {
         try fetch(id).map(ReceiptRecord.init)
     }
 
+    /// Every receipt, oldest first.
+    public func allRecords() async throws -> [ReceiptRecord] {
+        try modelContext.fetch(FetchDescriptor<Receipt>(sortBy: [SortDescriptor(\.createdAt)]))
+            .map(ReceiptRecord.init)
+    }
+
+    /// Every store policy, oldest first.
+    public func allPolicies() async throws -> [MerchantPolicyRecord] {
+        try modelContext.fetch(FetchDescriptor<MerchantPolicy>(sortBy: [SortDescriptor(\.createdAt)]))
+            .map(MerchantPolicyRecord.init)
+    }
+
+    // MARK: - Archive import
+
+    /// What `importRecord` would do with this record right now, without writing anything.
+    public func importOutcome(for record: ReceiptRecord) async throws -> ImportOutcome {
+        Self.outcome(incoming: record.modifiedAt, local: try fetch(record.id)?.modifiedAt)
+    }
+
+    /// Matches by id. A new id is inserted with every field copied verbatim, timestamps
+    /// included; an existing one is overwritten verbatim only if the incoming `modifiedAt`
+    /// is strictly newer. `modifiedAt` is never bumped: the record's timestamp is the truth.
+    public func importRecord(_ record: ReceiptRecord) async throws -> ImportOutcome {
+        let local = try fetch(record.id)
+        let outcome = Self.outcome(incoming: record.modifiedAt, local: local?.modifiedAt)
+        switch outcome {
+        case .skipped:
+            return .skipped
+        case .added:
+            let receipt = Receipt()
+            record.write(to: receipt)
+            modelContext.insert(receipt)
+        case .updated:
+            if let local { record.write(to: local) }
+        }
+        try save()
+        return outcome
+    }
+
+    /// The same rule as `importRecord`, for store policies.
+    public func importPolicy(_ record: MerchantPolicyRecord) async throws -> ImportOutcome {
+        let id = record.id
+        var descriptor = FetchDescriptor<MerchantPolicy>(predicate: #Predicate { $0.id == id })
+        descriptor.fetchLimit = 1
+        let local = try modelContext.fetch(descriptor).first
+        let outcome = Self.outcome(incoming: record.modifiedAt, local: local?.modifiedAt)
+        switch outcome {
+        case .skipped:
+            return .skipped
+        case .added:
+            let policy = MerchantPolicy()
+            record.write(to: policy)
+            modelContext.insert(policy)
+        case .updated:
+            if let local { record.write(to: local) }
+        }
+        try save()
+        return outcome
+    }
+
+    /// After importing policies: sets return-by from the best policy on every open (or not
+    /// yet tracked) receipt with a store and purchase date whose return-by the user hasn't
+    /// edited, except `excluded` (receipts just imported verbatim keep their own return-by).
+    /// Never clears a return-by. Bumps `modifiedAt` only on receipts it actually changed.
+    public func recomputeReturnByForAll(excluding excluded: Set<UUID> = []) async throws {
+        let policies = try policyModels()
+        guard !policies.isEmpty else { return }
+        let now = Date.now
+        let candidates = try modelContext.fetch(FetchDescriptor<Receipt>(
+            predicate: #Predicate { $0.merchantName != nil && $0.purchaseDate != nil }))
+        for receipt in candidates where !excluded.contains(receipt.id) {
+            guard let policy = ReturnWindow.bestPolicy(for: receipt.merchantName ?? "", in: policies)
+            else { continue }
+            let before = (receipt.returnByDate, receipt.returnStatus)
+            apply(days: policy.returnWindowDays, to: receipt)
+            if receipt.returnByDate != before.0 || receipt.returnStatus != before.1 {
+                receipt.modifiedAt = now
+            }
+        }
+        try save()
+    }
+
+    private static func outcome(incoming: Date, local: Date?) -> ImportOutcome {
+        guard let local else { return .added }
+        return incoming > local ? .updated : .skipped
+    }
+
     /// For tests.
     func policyCount() throws -> Int {
         try modelContext.fetchCount(FetchDescriptor<MerchantPolicy>())
@@ -235,7 +332,7 @@ public actor ReceiptStore: ModelActor {
         try save()
     }
 
-    private func allPolicies() throws -> [MerchantPolicy] {
+    private func policyModels() throws -> [MerchantPolicy] {
         try modelContext.fetch(FetchDescriptor<MerchantPolicy>())
     }
 
