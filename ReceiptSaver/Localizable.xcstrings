@@ -317,6 +317,9 @@
     "Opens in Maps" : {
 
     },
+    "Opens Receipt Saver and starts scanning a receipt." : {
+
+    },
     "Page %lld of %lld" : {
       "localizations" : {
         "en" : {

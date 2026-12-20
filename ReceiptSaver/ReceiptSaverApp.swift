@@ -9,6 +9,7 @@ struct ReceiptSaverApp: App {
 
     init() {
         appModel = AppModel.shared
+        NotificationRouter.install()
     }
 
     var body: some Scene {
