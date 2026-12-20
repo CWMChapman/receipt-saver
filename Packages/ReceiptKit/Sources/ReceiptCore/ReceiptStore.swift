@@ -109,6 +109,11 @@ public actor ReceiptStore: ModelActor {
         if edits.purchaseDate != nil || edits.merchantName != nil {
             recomputeReturnBy(r, from: try allPolicies())
         }
+        // A user-set return-by is tracked; clearing it stops tracking. Never touches .returned/.kept.
+        if let v = edits.returnByDate {
+            if v != nil, r.returnStatus == .none { r.returnStatus = .open }
+            if v == nil, r.returnStatus == .open { r.returnStatus = .none }
+        }
         r.modifiedAt = .now
         try save()
     }
@@ -130,7 +135,10 @@ public actor ReceiptStore: ModelActor {
             r.longitude = lon
         }
         if let v = fields.recognizedText { r.recognizedText = v }
-        if let v = fields.barcodes { r.barcodes = v }
+        if let v = fields.barcodes {
+            r.barcodes = v
+            if let i = r.preferredBarcodeIndex, !v.indices.contains(i) { r.preferredBarcodeIndex = nil }
+        }
         if r.merchantName != before.merchant || r.purchaseDate != before.date {
             recomputeReturnBy(r, from: try allPolicies())
         }

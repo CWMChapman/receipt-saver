@@ -238,6 +238,63 @@ private func day(_ y: Int, _ m: Int, _ d: Int) -> Date {
         }
     }
 
+    @Test func userSetReturnByOpensStatus() async throws {
+        try await withStore { store, _ in
+            let id = try await store.createReceipt(pages: [makePage()], collection: .personal)
+            let kept = try await store.createReceipt(pages: [makePage()], collection: .personal)
+            try await store.setReturnStatus(.kept, on: kept)
+            var edits = FieldEdits()
+            edits.returnByDate = day(2027, 1, 15)
+            try await store.applyUserEdits(edits, to: id)
+            try await store.applyUserEdits(edits, to: kept)
+            let r = try #require(try await store.snapshot(id))
+            #expect(r.returnByDate == day(2027, 1, 15))
+            #expect(r.returnStatus == .open)
+            #expect(try await store.snapshot(kept)?.returnStatus == .kept)
+        }
+    }
+
+    @Test func userClearedReturnByResetsStatus() async throws {
+        try await withStore { store, _ in
+            let id = try await store.createReceipt(pages: [makePage()], collection: .personal)
+            let returned = try await store.createReceipt(pages: [makePage()], collection: .personal)
+            var set = FieldEdits()
+            set.returnByDate = day(2027, 1, 15)
+            try await store.applyUserEdits(set, to: id)
+            try await store.applyUserEdits(set, to: returned)
+            try await store.setReturnStatus(.returned, on: returned)
+
+            var clear = FieldEdits()
+            clear.returnByDate = .some(nil)
+            try await store.applyUserEdits(clear, to: id)
+            try await store.applyUserEdits(clear, to: returned)
+            let r = try #require(try await store.snapshot(id))
+            #expect(r.returnByDate == nil)
+            #expect(r.returnStatus == .none)
+            #expect(try await store.snapshot(returned)?.returnStatus == .returned)
+        }
+    }
+
+    @Test func reextractionClearsOutOfRangePreferredBarcode() async throws {
+        try await withStore { store, _ in
+            let id = try await store.createReceipt(pages: [makePage()], collection: .personal)
+            let codes = (0..<3).map {
+                DetectedBarcode(symbology: "qr", payload: "\($0)", pageIndex: 0,
+                                boundingBox: CGRect(x: 0, y: 0, width: 0.1, height: 0.1))
+            }
+            _ = try await store.applyExtracted(ExtractedFieldValues(barcodes: codes), to: id)
+            try await store.setPreferredBarcode(index: 1, on: id)
+
+            // Still valid: kept.
+            _ = try await store.applyExtracted(ExtractedFieldValues(barcodes: Array(codes.prefix(2))), to: id)
+            #expect(try await store.snapshot(id)?.preferredBarcodeIndex == 1)
+
+            // Out of range: cleared.
+            _ = try await store.applyExtracted(ExtractedFieldValues(barcodes: [codes[0]]), to: id)
+            #expect(try await store.snapshot(id)?.preferredBarcodeIndex == nil)
+        }
+    }
+
     @Test func deleteRemovesFilesAndModel() async throws {
         try await withStore { store, images in
             let id = try await store.createReceipt(pages: [makePage()], collection: .personal)
@@ -263,6 +320,7 @@ private func day(_ y: Int, _ m: Int, _ d: Int) -> Date {
         try await withStore { store, _ in
             let id = try await store.createReceipt(pages: [makePage()], collection: .personal)
             let before = try #require(try await store.snapshot(id)).modifiedAt
+            try await Task.sleep(for: .milliseconds(20))
             try await store.setTags(["HSA", "Tax"], on: id)
             try await store.setPreferredBarcode(index: 1, on: id)
             try await store.move(id, to: .family)
@@ -272,7 +330,7 @@ private func day(_ y: Int, _ m: Int, _ d: Int) -> Date {
             #expect(r.preferredBarcodeIndex == 1)
             #expect(r.collection == .family)
             #expect(!r.needsReview)
-            #expect(r.modifiedAt >= before)
+            #expect(r.modifiedAt > before)
         }
     }
 
