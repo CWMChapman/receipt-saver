@@ -48,8 +48,36 @@ public struct HeuristicExtractor: FieldExtractor {
         return detector.firstMatch(in: text, range: NSRange(text.startIndex..., in: text))
     }
 
+    private static let numericDate = try! NSRegularExpression(pattern: #"\b(\d{1,2})/(\d{1,2})/(\d{2}|\d{4})\b"#)
+    /// A detector match only counts as a date if its text has a month name or a numeric date shape.
+    private static let dateShape = try! NSRegularExpression(
+        pattern: #"\d+[/.\-]\d+|jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec"#, options: [.caseInsensitive])
+
+    /// US order first (MM/DD/YYYY, MM/DD/YY), independent of the device locale; the result is noon
+    /// in the current time zone on the Gregorian calendar. Invalid dates such as 02/30 fall through
+    /// to `NSDataDetector`, whose time-only matches (no day component) are ignored.
     private static func date(in text: String) -> Date? {
-        firstMatch(in: text, type: .date)?.date
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = .current
+        let whole = NSRange(text.startIndex..., in: text)
+        for match in numericDate.matches(in: text, range: whole) {
+            let parts = (1...3).compactMap { Range(match.range(at: $0), in: text).flatMap { Int(text[$0]) } }
+            guard parts.count == 3 else { continue }
+            let year = parts[2] < 100 ? 2000 + parts[2] : parts[2]
+            let components = DateComponents(year: year, month: parts[0], day: parts[1], hour: 12)
+            // Rejects month/day out of range and days the month doesn't have.
+            if (1...12).contains(parts[0]), (1...31).contains(parts[1]),
+               let date = calendar.date(from: components),
+               calendar.dateComponents([.month, .day], from: date).day == parts[1] {
+                return date
+            }
+        }
+        guard let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.date.rawValue) else { return nil }
+        return detector.matches(in: text, range: whole).first { match in
+            guard let r = Range(match.range, in: text) else { return false }
+            let matched = String(text[r])
+            return dateShape.firstMatch(in: matched, range: NSRange(matched.startIndex..., in: matched)) != nil
+        }?.date
     }
 
     private static func address(in text: String) -> String? {

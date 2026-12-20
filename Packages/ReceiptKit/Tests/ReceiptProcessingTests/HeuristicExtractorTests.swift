@@ -50,6 +50,31 @@ private func fixture(_ name: String) throws -> String {
         #expect(c.year == 2026 && c.month == 12 && c.day == 18)
     }
 
+    @Test func ambiguousNumericDateIsUSOrder() async throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = .current
+        for text in ["03/04/2026", "03/04/26", "Thanks!\n3/4/2026 10:15"] {
+            let r = try await HeuristicExtractor().extract(from: text)
+            let date = try #require(r.purchaseDate)
+            let c = calendar.dateComponents([.year, .month, .day], from: date)
+            #expect(c.year == 2026 && c.month == 3 && c.day == 4, "\(text)")
+        }
+    }
+
+    @Test func invalidNumericDateIsRejected() async throws {
+        let r = try await HeuristicExtractor().extract(from: "02/30/2026")
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = .current
+        if let date = r.purchaseDate {
+            #expect(calendar.dateComponents([.month, .day], from: date).day != 30)
+        }
+    }
+
+    @Test func timeOnlyIsNotADate() async throws {
+        let r = try await HeuristicExtractor().extract(from: "Cashier 4\n14:32")
+        #expect(r.purchaseDate == nil)
+    }
+
     @Test func heuristicMerchantIsFirstMeaningfulLine() async throws {
         let h = HeuristicExtractor()
         #expect(try await h.extract(from: fixture("target")).merchantName == "TARGET")
