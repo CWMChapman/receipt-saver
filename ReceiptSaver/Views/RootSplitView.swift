@@ -31,6 +31,7 @@ struct RootSplitView: View {
             ReceiptDetailPlaceholder(receiptID: window.selection)
         }
         .environment(window)
+        .receiptCapture(window: window, app: app)
         .focusedSceneValue(\.windowState, window)
         .onChange(of: isActiveWindow, initial: true) { consumeRequests() }
         .onChange(of: app.requestedSelection) { consumeRequests() }

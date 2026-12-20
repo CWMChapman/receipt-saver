@@ -80,6 +80,7 @@ struct ReceiptListView: View {
                 emptyState
             }
         }
+        .receiptDropDestination(window: window, app: app)
         .searchable(text: $window.filter.text, prompt: Text("Search store, item, amount"))
         .navigationTitle(SidebarItem(filter: window.filter).title)
         .toolbar {

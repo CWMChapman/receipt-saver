@@ -17,17 +17,22 @@ final class WindowState {
     }
     /// The receipt awaiting delete confirmation; this window shows the dialog.
     var pendingDeletion: UUID?
-    /// Task 14 presents the document scanner from this flag.
+    /// Presents the document scanner (iPhone and iPad).
     var isScannerPresented = false
-    /// Task 14 presents the file importer from this flag.
+    /// Presents the file importer.
     var isImporterPresented = false
 
-    /// Scan Receipt (toolbar, ⌘N). The Mac has no document camera, so it imports instead.
+    /// Scan Receipt (toolbar, ⌘N). Where there's no document camera (the Mac, the
+    /// Simulator) it opens the file importer instead.
     func scanReceipt() {
-        #if os(macOS)
-        isImporterPresented = true
+        #if os(iOS)
+        if DocumentScannerView.isSupported {
+            isScannerPresented = true
+        } else {
+            isImporterPresented = true
+        }
         #else
-        isScannerPresented = true
+        isImporterPresented = true
         #endif
     }
 
@@ -48,7 +53,7 @@ final class WindowState {
         }
     }
 
-    /// Saves captured pages (Task 14 calls this) and selects the new receipt in this window.
+    /// Saves captured pages and selects the new receipt in this window.
     func ingest(pages: [CGImage], in app: AppModel) async {
         if let id = await app.ingest(pages: pages) {
             selection = id

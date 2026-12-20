@@ -19,6 +19,11 @@ struct ReceiptSaverApp: App {
         .modelContainer(appModel.modelContainer)
         .commands {
             ReceiptCommands()
+            #if os(macOS)
+            // File ▸ Import from iPhone or iPad (Continuity Camera), handled by
+            // `importsItemProviders` in each window.
+            ImportFromDevicesCommands()
+            #endif
         }
     }
 }

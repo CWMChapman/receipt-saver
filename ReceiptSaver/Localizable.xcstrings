@@ -1,6 +1,9 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "^[%lld file](inflect: true) couldn't be imported." : {
+
+    },
     "All" : {
 
     },
@@ -91,6 +94,9 @@
     "Tags" : {
 
     },
+    "The files couldn't be opened." : {
+
+    },
     "The receipt and its images will be removed from this device." : {
 
     },
@@ -98,6 +104,9 @@
 
     },
     "The receipt couldn't be saved." : {
+
+    },
+    "The scanner stopped because of an error. Please try again." : {
 
     }
   },
