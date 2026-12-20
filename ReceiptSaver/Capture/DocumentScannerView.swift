@@ -10,7 +10,8 @@ struct DocumentScannerView: UIViewControllerRepresentable {
     /// False where there is no document camera (e.g. the Simulator).
     static var isSupported: Bool { VNDocumentCameraViewController.isSupported }
 
-    /// Called with the scanned pages, in order, after the scanner is dismissed.
+    /// Called with the scanned pages, in order, after the scanner is dismissed. Never called
+    /// with no pages: if none could be read, `AppModel.lastError` is set instead.
     let onFinish: ([CGImage]) -> Void
 
     @Environment(\.dismiss) private var dismiss
@@ -41,6 +42,10 @@ struct DocumentScannerView: UIViewControllerRepresentable {
         ) {
             let pages = (0..<scan.pageCount).compactMap { Self.cgImage(from: scan.imageOfPage(at: $0)) }
             parent.dismiss()
+            guard !pages.isEmpty else {
+                AppModel.shared.lastError = String(localized: "The scan couldn't be saved.")
+                return
+            }
             parent.onFinish(pages)
         }
 

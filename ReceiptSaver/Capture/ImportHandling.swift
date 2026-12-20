@@ -16,10 +16,35 @@ enum ImportError: Error {
 /// The content types the importer, drops and Continuity Camera accept.
 nonisolated let importableContentTypes: [UTType] = [.image, .pdf]
 
-/// The pages of an imported file: each PDF page rendered at 2× its media box on white,
+/// Limits on what one imported file can produce.
+nonisolated enum ImportLimits {
+    /// Pages beyond this are skipped (the user is told).
+    static let maxPages = 50
+    /// The longest side of a page image, in pixels. Ordinary receipts at 2× stay well under it.
+    static let maxPixelDimension: CGFloat = 4000
+    /// PDF pages render at this multiple of their size, unless that exceeds `maxPixelDimension`.
+    static let pdfScale: CGFloat = 2
+}
+
+/// Pages loaded from one file, plus how many were skipped because of `ImportLimits.maxPages`.
+nonisolated struct ImportedPages: Sendable {
+    var pages: [CGImage]
+    var skippedPages = 0
+}
+
+/// The pages of an imported file: each PDF page rendered at 2× its crop box on white,
 /// or the first frame of an image, upright. Handles security-scoped URLs (from the file
 /// importer and drops). Can be slow for long PDFs, so call it off the main actor.
 nonisolated func pages(fromImportedURL url: URL) throws -> [CGImage] {
+    try loadPages(fromImportedURL: url).pages
+}
+
+/// The pages of PDF or image data, e.g. from Continuity Camera.
+nonisolated func pages(fromData data: Data, contentType: UTType) throws -> [CGImage] {
+    try loadPages(fromData: data, contentType: contentType).pages
+}
+
+nonisolated func loadPages(fromImportedURL url: URL) throws -> ImportedPages {
     let accessing = url.startAccessingSecurityScopedResource()
     defer {
         if accessing { url.stopAccessingSecurityScopedResource() }
@@ -33,8 +58,7 @@ nonisolated func pages(fromImportedURL url: URL) throws -> [CGImage] {
     return try pages(from: source)
 }
 
-/// The pages of PDF or image data, e.g. from Continuity Camera.
-nonisolated func pages(fromData data: Data, contentType: UTType) throws -> [CGImage] {
+nonisolated func loadPages(fromData data: Data, contentType: UTType) throws -> ImportedPages {
     if contentType.conforms(to: .pdf) {
         guard let provider = CGDataProvider(data: data as CFData),
               let document = CGPDFDocument(provider)
@@ -55,26 +79,31 @@ nonisolated func importableType(of url: URL) -> UTType? {
     return type
 }
 
-private nonisolated func pages(from document: CGPDFDocument) throws -> [CGImage] {
-    guard document.numberOfPages > 0 else { throw ImportError.unreadable }
+private nonisolated func pages(from document: CGPDFDocument) throws -> ImportedPages {
+    let count = document.numberOfPages
+    guard count > 0 else { throw ImportError.unreadable }
+    let kept = min(count, ImportLimits.maxPages)
     var images: [CGImage] = []
-    for number in 1...document.numberOfPages {
+    for number in 1...kept {
         guard let page = document.page(at: number) else { throw ImportError.unreadable }
         images.append(try render(page))
     }
-    return images
+    return ImportedPages(pages: images, skippedPages: count - kept)
 }
 
-/// Renders one PDF page at 2× its media box, honouring the page's rotation, on white.
+/// Renders one PDF page's crop box (what viewers show; it defaults to the media box),
+/// honouring the page's rotation, on white, at 2× or smaller to stay within
+/// `ImportLimits.maxPixelDimension`.
 private nonisolated func render(_ page: CGPDFPage) throws -> CGImage {
-    let scale: CGFloat = 2
-    let box = page.getBoxRect(.mediaBox).standardized
+    let box = page.getBoxRect(.cropBox).standardized
     let quarterTurns = ((page.rotationAngle / 90) % 4 + 4) % 4
     let size = quarterTurns % 2 == 0 ? box.size : CGSize(width: box.height, height: box.width)
-    let width = Int((size.width * scale).rounded())
-    let height = Int((size.height * scale).rounded())
-    guard width > 0, height > 0,
-          let colorSpace = CGColorSpace(name: CGColorSpace.sRGB),
+    let longest = max(size.width, size.height)
+    guard longest > 0 else { throw ImportError.unreadable }
+    let scale = min(ImportLimits.pdfScale, ImportLimits.maxPixelDimension / longest)
+    let width = max(1, Int((size.width * scale).rounded()))
+    let height = max(1, Int((size.height * scale).rounded()))
+    guard let colorSpace = CGColorSpace(name: CGColorSpace.sRGB),
           let context = CGContext(
             data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
             space: colorSpace, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)
@@ -85,9 +114,9 @@ private nonisolated func render(_ page: CGPDFPage) throws -> CGImage {
     context.interpolationQuality = .high
     context.scaleBy(x: scale, y: scale)
     // The target rect is the rotated box's own size, so this transform only rotates and
-    // moves the page into place; it never scales.
+    // moves the crop box into place; it never scales.
     context.concatenate(page.getDrawingTransform(
-        .mediaBox, rect: CGRect(origin: .zero, size: size), rotate: 0, preserveAspectRatio: true))
+        .cropBox, rect: CGRect(origin: .zero, size: size), rotate: 0, preserveAspectRatio: true))
     context.clip(to: box)
     context.drawPDFPage(page)
 
@@ -95,8 +124,9 @@ private nonisolated func render(_ page: CGPDFPage) throws -> CGImage {
     return image
 }
 
-/// The first frame of an image, with its EXIF orientation applied, at full size.
-private nonisolated func pages(from source: CGImageSource) throws -> [CGImage] {
+/// The first frame of an image, with its EXIF orientation applied, at full size or
+/// scaled down to `ImportLimits.maxPixelDimension`.
+private nonisolated func pages(from source: CGImageSource) throws -> ImportedPages {
     guard CGImageSourceGetCount(source) > 0,
           let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
           let pixelWidth = properties[kCGImagePropertyPixelWidth] as? Int,
@@ -105,13 +135,13 @@ private nonisolated func pages(from source: CGImageSource) throws -> [CGImage] {
     let options: [CFString: Any] = [
         kCGImageSourceCreateThumbnailFromImageAlways: true,
         kCGImageSourceCreateThumbnailWithTransform: true,
-        kCGImageSourceThumbnailMaxPixelSize: max(pixelWidth, pixelHeight),
+        kCGImageSourceThumbnailMaxPixelSize: min(max(pixelWidth, pixelHeight), Int(ImportLimits.maxPixelDimension)),
         kCGImageSourceShouldCacheImmediately: true,
     ]
     guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else {
         throw ImportError.unreadable
     }
-    return [image]
+    return ImportedPages(pages: [image])
 }
 
 // MARK: - Ingesting into a window
@@ -121,49 +151,61 @@ extension WindowState {
     /// Files that can't be read are skipped and counted in `lastError`.
     func ingest(fileURLs urls: [URL], in app: AppModel) async {
         var failures = 0
+        var truncated = false
         for url in urls {
             let loaded = await Task.detached(priority: .userInitiated) {
-                try? pages(fromImportedURL: url)
+                try? loadPages(fromImportedURL: url)
             }.value
-            guard let loaded, !loaded.isEmpty else {
+            guard let loaded, !loaded.pages.isEmpty else {
                 failures += 1
                 continue
             }
-            await ingest(pages: loaded, in: app)
+            truncated = truncated || loaded.skippedPages > 0
+            await ingest(pages: loaded.pages, in: app)
         }
-        Self.reportFailures(failures, in: app)
+        Self.report(failures: failures, truncated: truncated, in: app)
     }
 
     /// Imports each item (e.g. a Continuity Camera scan or photo) as one receipt and
     /// selects the last one in this window.
     func ingest(itemProviders providers: [NSItemProvider], in app: AppModel) async {
         var failures = 0
+        var truncated = false
         for provider in providers {
             guard let type = Self.importableType(of: provider) else {
                 failures += 1
                 continue
             }
-            let loaded: [CGImage]?
+            let loaded: ImportedPages?
             do {
                 let data = try await Self.loadData(of: provider, as: type)
                 loaded = await Task.detached(priority: .userInitiated) {
-                    try? pages(fromData: data, contentType: type)
+                    try? loadPages(fromData: data, contentType: type)
                 }.value
             } catch {
                 loaded = nil
             }
-            guard let loaded, !loaded.isEmpty else {
+            guard let loaded, !loaded.pages.isEmpty else {
                 failures += 1
                 continue
             }
-            await ingest(pages: loaded, in: app)
+            truncated = truncated || loaded.skippedPages > 0
+            await ingest(pages: loaded.pages, in: app)
         }
-        Self.reportFailures(failures, in: app)
+        Self.report(failures: failures, truncated: truncated, in: app)
     }
 
-    private static func reportFailures(_ count: Int, in app: AppModel) {
-        guard count > 0 else { return }
-        app.lastError = String(localized: "^[\(count) file](inflect: true) couldn't be imported.")
+    /// One message for unreadable files and for files cut at `ImportLimits.maxPages`.
+    private static func report(failures: Int, truncated: Bool, in app: AppModel) {
+        var messages: [String] = []
+        if failures > 0 {
+            messages.append(String(localized: "^[\(failures) file](inflect: true) couldn't be imported."))
+        }
+        if truncated {
+            messages.append(String(localized: "Only the first \(ImportLimits.maxPages) pages were imported."))
+        }
+        guard !messages.isEmpty else { return }
+        app.lastError = messages.joined(separator: " ")
     }
 
     /// PDF first (Continuity Camera's Scan Documents), else the provider's first image type.
@@ -223,7 +265,9 @@ private struct ReceiptCaptureModifier: ViewModifier {
                 switch result {
                 case .success(let urls):
                     Task { await window.ingest(fileURLs: urls, in: app) }
-                case .failure:
+                case .failure(let error):
+                    // Cancelling the picker isn't an error.
+                    if let error = error as? CocoaError, error.code == .userCancelled { return }
                     app.lastError = String(localized: "The files couldn't be opened.")
                 }
             }

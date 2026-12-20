@@ -55,6 +55,9 @@
     "OK" : {
 
     },
+    "Only the first %lld pages were imported." : {
+
+    },
     "Receipt" : {
 
     },
@@ -104,6 +107,9 @@
 
     },
     "The receipt couldn't be saved." : {
+
+    },
+    "The scan couldn't be saved." : {
 
     },
     "The scanner stopped because of an error. Please try again." : {
