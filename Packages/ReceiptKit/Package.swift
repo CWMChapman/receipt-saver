@@ -23,7 +23,7 @@ let package = Package(
         .target(name: "ReceiptReminders", dependencies: ["ReceiptCore"], resources: [.process("Resources")]),
         .testTarget(name: "ReceiptRemindersTests", dependencies: ["ReceiptReminders", "ReceiptCore"]),
         .target(name: "ReceiptArchive", dependencies: ["ReceiptCore"]),
-        .testTarget(name: "ReceiptArchiveTests", dependencies: ["ReceiptArchive"]),
+        .testTarget(name: "ReceiptArchiveTests", dependencies: ["ReceiptArchive", "ReceiptCore"]),
     ],
     swiftLanguageModes: [.v6]
 )
