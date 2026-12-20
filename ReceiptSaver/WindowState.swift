@@ -1,0 +1,81 @@
+import CoreGraphics
+import Foundation
+import Observation
+import SwiftUI
+import ReceiptCore
+
+/// UI state for one window: what it shows and what it presents. Each `RootSplitView`
+/// owns one, and publishes it with `.focusedSceneValue` so the Receipt menu acts on
+/// the key window.
+@MainActor
+@Observable
+final class WindowState {
+    var filter = ReceiptFilter()
+    var selection: UUID?
+    var sidebarSelection: SidebarItem? = .all {
+        didSet { sidebarSelection?.apply(to: &filter) }
+    }
+    /// The receipt awaiting delete confirmation; this window shows the dialog.
+    var pendingDeletion: UUID?
+    /// Task 14 presents the document scanner from this flag.
+    var isScannerPresented = false
+    /// Task 14 presents the file importer from this flag.
+    var isImporterPresented = false
+
+    /// Scan Receipt (toolbar, ⌘N). The Mac has no document camera, so it imports instead.
+    func scanReceipt() {
+        #if os(macOS)
+        isImporterPresented = true
+        #else
+        isScannerPresented = true
+        #endif
+    }
+
+    /// Import (toolbar, ⌘I).
+    func importReceipts() {
+        isImporterPresented = true
+    }
+
+    /// Asks for confirmation of deleting `id`, or the selection if nil.
+    func requestDelete(_ id: UUID? = nil) {
+        pendingDeletion = id ?? selection
+    }
+
+    /// Deletes after confirmation and clears the selection if it was that receipt.
+    func confirmDelete(_ id: UUID, in app: AppModel) async {
+        if await app.delete(id), selection == id {
+            selection = nil
+        }
+    }
+
+    /// Saves captured pages (Task 14 calls this) and selects the new receipt in this window.
+    func ingest(pages: [CGImage], in app: AppModel) async {
+        if let id = await app.ingest(pages: pages) {
+            selection = id
+        }
+    }
+
+    /// Takes over any pending one-shot request from `AppModel` and clears it there.
+    /// Call only from the active window.
+    func consumeRequests(from app: AppModel) {
+        if let id = app.requestedSelection {
+            app.requestedSelection = nil
+            sidebarSelection = .all
+            filter.text = ""
+            selection = id
+        }
+        if app.scanRequested {
+            app.scanRequested = false
+            scanReceipt()
+        }
+        if app.importRequested {
+            app.importRequested = false
+            importReceipts()
+        }
+    }
+}
+
+extension FocusedValues {
+    /// The key window's state, for the Receipt menu.
+    @Entry var windowState: WindowState?
+}

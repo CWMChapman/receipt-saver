@@ -2,7 +2,7 @@ import SwiftUI
 import ReceiptCore
 
 /// What the sidebar can select. Selecting one writes collection / tag / returnableOnly
-/// into `AppModel.filter`. Family stays hidden in phase 1.
+/// into the window's `filter`. Family stays hidden in phase 1.
 enum SidebarItem: Hashable {
     case all
     case mine
@@ -44,12 +44,13 @@ enum SidebarItem: Hashable {
 
 struct SidebarView: View {
     @Environment(AppModel.self) private var app
-    /// Its own state rather than derived from the filter: on compact widths, going back
-    /// to the sidebar sets this to nil, and a derived value would re-select at once.
-    @State private var selection: SidebarItem? = .all
+    @Environment(WindowState.self) private var window
 
     var body: some View {
-        List(selection: $selection) {
+        // Stored, not derived from the filter: on compact widths, going back to the
+        // sidebar sets it to nil, and a derived value would re-select at once.
+        @Bindable var window = window
+        List(selection: $window.sidebarSelection) {
             Section {
                 Label("All", systemImage: "tray.full")
                     .tag(SidebarItem.all)
@@ -74,9 +75,6 @@ struct SidebarView: View {
             }
         }
         .navigationTitle("Receipt Saver")
-        .onChange(of: selection) { _, item in
-            item?.apply(to: &app.filter)
-        }
     }
 }
 

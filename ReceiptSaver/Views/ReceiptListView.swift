@@ -50,15 +50,16 @@ struct ReceiptSections {
 
 struct ReceiptListView: View {
     @Environment(AppModel.self) private var app
+    @Environment(WindowState.self) private var window
     @Query(sort: \Receipt.createdAt, order: .reverse) private var receipts: [Receipt]
 
     var body: some View {
-        @Bindable var app = app
-        let sections = ReceiptSections(receipts: receipts, filter: app.filter, now: .now)
+        @Bindable var window = window
+        let sections = ReceiptSections(receipts: receipts, filter: window.filter, now: .now)
 
-        List(selection: $app.selection) {
+        List(selection: $window.selection) {
             if !sections.returnSoon.isEmpty {
-                if app.filter.returnableOnly {
+                if window.filter.returnableOnly {
                     rows(sections.returnSoon)
                 } else {
                     Section("Return soon") {
@@ -79,12 +80,12 @@ struct ReceiptListView: View {
                 emptyState
             }
         }
-        .searchable(text: $app.filter.text, prompt: Text("Search store, item, amount"))
-        .navigationTitle(SidebarItem(filter: app.filter).title)
+        .searchable(text: $window.filter.text, prompt: Text("Search store, item, amount"))
+        .navigationTitle(SidebarItem(filter: window.filter).title)
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
                 Button {
-                    app.scanReceipt()
+                    window.scanReceipt()
                 } label: {
                     Label("Scan Receipt", systemImage: "doc.viewfinder")
                 }
@@ -92,7 +93,7 @@ struct ReceiptListView: View {
             }
             ToolbarItem(placement: .secondaryAction) {
                 Button {
-                    app.importReceipts()
+                    window.importReceipts()
                 } label: {
                     Label("Import", systemImage: "square.and.arrow.down")
                 }
@@ -107,7 +108,7 @@ struct ReceiptListView: View {
                 .tag(receipt.id)
                 .contextMenu {
                     Button("Delete", systemImage: "trash", role: .destructive) {
-                        app.requestDelete(receipt.id)
+                        window.requestDelete(receipt.id)
                     }
                 }
         }
@@ -115,8 +116,8 @@ struct ReceiptListView: View {
 
     @ViewBuilder
     private var emptyState: some View {
-        if !app.filter.text.trimmingCharacters(in: .whitespaces).isEmpty {
-            ContentUnavailableView.search(text: app.filter.text)
+        if !window.filter.text.trimmingCharacters(in: .whitespaces).isEmpty {
+            ContentUnavailableView.search(text: window.filter.text)
         } else if receipts.isEmpty {
             ContentUnavailableView {
                 Label("No Receipts", systemImage: "doc.text.magnifyingglass")
@@ -139,6 +140,7 @@ struct ReceiptListView: View {
         ReceiptListView()
     }
     .environment(SampleData.appModel)
+    .environment(WindowState())
     .modelContainer(SampleData.appModel.modelContainer)
 }
 #endif

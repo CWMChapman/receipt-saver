@@ -18,14 +18,15 @@ struct ReceiptSaverApp: App {
         }
         .modelContainer(appModel.modelContainer)
         .commands {
-            ReceiptCommands(appModel: appModel)
+            ReceiptCommands()
         }
     }
 }
 
-/// The Receipt menu on iPad and Mac. ⌘F comes from `.searchable`.
+/// The Receipt menu on iPad and Mac. Items act on the key window's `WindowState` and are
+/// disabled when no window is focused. ⌘F comes from `.searchable`.
 struct ReceiptCommands: Commands {
-    let appModel: AppModel
+    @FocusedValue(\.windowState) private var window
     @Environment(\.openWindow) private var openWindow
 
     var body: some Commands {
@@ -38,22 +39,24 @@ struct ReceiptCommands: Commands {
         }
         CommandMenu("Receipt") {
             Button("Scan Receipt") {
-                appModel.scanReceipt()
+                window?.scanReceipt()
             }
             .keyboardShortcut("n", modifiers: .command)
+            .disabled(window == nil)
 
             Button("Import") {
-                appModel.importReceipts()
+                window?.importReceipts()
             }
             .keyboardShortcut("i", modifiers: .command)
+            .disabled(window == nil)
 
             Divider()
 
             Button("Delete", role: .destructive) {
-                appModel.requestDelete(appModel.selection)
+                window?.requestDelete()
             }
             .keyboardShortcut(.delete, modifiers: .command)
-            .disabled(appModel.selection == nil)
+            .disabled(window?.selection == nil)
         }
     }
 }
