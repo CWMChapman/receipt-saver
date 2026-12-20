@@ -46,6 +46,8 @@ final class AppModel {
     var lastError: String?
 
     @ObservationIgnored private var reminderQueue: [UUID: Task<Void, Never>] = [:]
+    /// The latest reconcile's capped selection; nil until the first reconcile runs.
+    @ObservationIgnored private var reminderSelection: ReminderSelection.Selection?
     @ObservationIgnored private var didRequestNotificationAuthorization = false
     @ObservationIgnored private var reconcileDebounce: Task<Void, Never>?
     @ObservationIgnored private var didScheduleLaunchReconcile = false
@@ -264,8 +266,12 @@ final class AppModel {
     // MARK: - Reminders
 
     /// Re-reads the receipt and replaces its pending reminders. Work for one receipt is
-    /// serialized, so two calls for the same id never interleave. With
-    /// `requestingAuthorization` false it never asks for notification permission.
+    /// serialized, so two calls for the same id never interleave. The decision is made inside
+    /// the queued work from the receipt's state at that moment, checked against the latest
+    /// reconcile's capped selection (`ReminderSelection.shouldSchedule`): a receipt that no
+    /// longer tracks an open future return, or that would push past the cap, is cancelled;
+    /// anything else is scheduled. With `requestingAuthorization` false it never asks for
+    /// notification permission.
     func rescheduleReminders(for id: UUID, requestingAuthorization: Bool = true) async {
         let store = store
         await enqueueReminderWork(for: id) { [weak self] in
@@ -277,16 +283,22 @@ final class AppModel {
                 return
             }
             let scheduler = Self.makeScheduler()
-            guard let record else {
+            let now = Date.now
+            guard let record,
+                  ReminderSelection.shouldSchedule(
+                    id: id, returnBy: record.returnByDate, status: record.returnStatus,
+                    in: self?.reminderSelection, now: now, hour: Self.reminderHour,
+                    calendar: .autoupdatingCurrent)
+            else {
                 await scheduler.cancel(receiptID: id)
                 return
             }
-            if requestingAuthorization, record.returnByDate != nil, record.returnStatus == .open {
+            if requestingAuthorization {
                 await self?.requestNotificationAuthorizationIfNeeded()
             }
             await scheduler.reschedule(
                 receiptID: id, merchant: record.merchantName, returnBy: record.returnByDate,
-                status: record.returnStatus, now: .now)
+                status: record.returnStatus, now: now)
         }
     }
 
@@ -315,6 +327,11 @@ final class AppModel {
     /// copy that no longer tracks a return. Receipts left out are picked up by a later
     /// reconcile once sooner ones pass. Used at launch, after the lead time changes and after
     /// an import. Stops early if its task is cancelled (a newer debounced pass supersedes it).
+    ///
+    /// The selection comes from one snapshot, but nothing here acts on that snapshot: it is
+    /// stored as `reminderSelection`, and each receipt's queued work re-reads the receipt and
+    /// decides against it. So a receipt the processing queue finishes (and schedules) while
+    /// this pass runs is not cancelled by a stale "no return-by" view of it.
     func rescheduleAllReminders(requestingAuthorization: Bool = true) async {
         let records: [ReceiptRecord]
         do {
@@ -323,19 +340,12 @@ final class AppModel {
             Self.logger.error("allRecords failed: \(error, privacy: .public)")
             return
         }
-        let selected = Set(ReminderSelection.receiptsToRemind(
+        reminderSelection = ReminderSelection.select(
             records.map { ($0.id, $0.returnByDate, $0.returnStatus) },
-            now: .now, hour: Self.reminderHour, calendar: .autoupdatingCurrent))
+            now: .now, hour: Self.reminderHour, calendar: .autoupdatingCurrent)
         for record in records {
             guard !Task.isCancelled else { return }
-            let id = record.id
-            if selected.contains(id) {
-                await rescheduleReminders(for: id, requestingAuthorization: requestingAuthorization)
-            } else {
-                await enqueueReminderWork(for: id) {
-                    await Self.makeScheduler().cancel(receiptID: id)
-                }
-            }
+            await rescheduleReminders(for: record.id, requestingAuthorization: requestingAuthorization)
         }
     }
 
