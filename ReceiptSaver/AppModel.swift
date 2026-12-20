@@ -244,9 +244,11 @@ final class AppModel {
         }
     }
 
-    /// Reschedules every receipt that has a return-by date, in any status: an open one gets
-    /// reminders for the current lead time, any other has its reminders cancelled.
-    /// Used after the lead time changes and after an import.
+    /// Reschedules every receipt: an open one with a return-by date gets reminders for the
+    /// current lead time; any other (no return-by, or not open) has its reminders cancelled,
+    /// which covers an import replacing a receipt with a copy that no longer tracks a return.
+    /// Used after the lead time changes and after an import. Stops early if its task is
+    /// cancelled (a newer debounced pass supersedes it).
     func rescheduleAllReminders() async {
         let records: [ReceiptRecord]
         do {
@@ -255,7 +257,8 @@ final class AppModel {
             Self.logger.error("allRecords failed: \(error, privacy: .public)")
             return
         }
-        for record in records where record.returnByDate != nil {
+        for record in records {
+            guard !Task.isCancelled else { return }
             await rescheduleReminders(for: record.id)
         }
     }
