@@ -45,6 +45,50 @@
           }
         }
       }
+    },
+    "Find a receipt in ${applicationName}" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Find a receipt in ${applicationName}"
+          }
+        }
+      }
+    },
+    "Find receipt in ${applicationName}" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Find receipt in ${applicationName}"
+          }
+        }
+      }
+    },
+    "Search ${applicationName}" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Search ${applicationName}"
+          }
+        }
+      }
+    },
+    "Find Receipt" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Find Receipt"
+          }
+        }
+      }
     }
   }
 }

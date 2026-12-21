@@ -37,13 +37,15 @@ final class AppModel {
     // The active window consumes each one and clears it, so only one window reacts.
     /// Show this receipt.
     var requestedSelection: UUID?
+    /// Show the whole list, searched for this text (empty shows everything).
+    var requestedSearch: String?
     /// Start a scan (the Mac imports instead).
     var scanRequested = false
     /// Open the file importer.
     var importRequested = false
     /// Whether any request is still waiting for a window to take it.
     var hasPendingRequest: Bool {
-        requestedSelection != nil || scanRequested || importRequested
+        requestedSelection != nil || requestedSearch != nil || scanRequested || importRequested
     }
 
     /// A user-facing error message, shown in an alert and cleared when dismissed.

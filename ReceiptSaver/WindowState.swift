@@ -89,6 +89,12 @@ final class WindowState {
             filter.text = ""
             selection = id
         }
+        if let text = app.requestedSearch {
+            app.requestedSearch = nil
+            sidebarSelection = .all
+            selection = nil
+            filter.text = text
+        }
         if app.scanRequested {
             app.scanRequested = false
             scanReceipt()

@@ -1,6 +1,6 @@
 import AppIntents
 
-/// Makes "Scan Receipt" available in Shortcuts, Spotlight, Siri and the Action button with no setup.
+/// Makes "Scan Receipt" and "Find Receipt" available in Shortcuts, Spotlight, Siri and the Action button with no setup.
 struct ReceiptShortcuts: AppShortcutsProvider {
     static var appShortcuts: [AppShortcut] {
         AppShortcut(
@@ -12,5 +12,14 @@ struct ReceiptShortcuts: AppShortcutsProvider {
             ],
             shortTitle: "Scan Receipt",
             systemImageName: "doc.viewfinder")
+        AppShortcut(
+            intent: FindReceiptIntent(),
+            phrases: [
+                "Find a receipt in \(.applicationName)",
+                "Find receipt in \(.applicationName)",
+                "Search \(.applicationName)",
+            ],
+            shortTitle: "Find Receipt",
+            systemImageName: "magnifyingglass")
     }
 }

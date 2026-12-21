@@ -185,6 +185,12 @@
     "Family" : {
 
     },
+    "Find Receipt" : {
+
+    },
+    "Finds a receipt by store, item, tag or amount and opens it in Receipt Saver." : {
+
+    },
     "Image Unavailable" : {
 
     },
@@ -479,6 +485,9 @@
         }
       }
     },
+    "Search" : {
+
+    },
     "Search store, item, amount" : {
 
     },
@@ -639,6 +648,9 @@
 
     },
     "Use This One" : {
+
+    },
+    "Which receipt?" : {
 
     },
     "Your changes couldn't be saved." : {
