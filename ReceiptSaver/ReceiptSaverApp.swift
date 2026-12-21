@@ -9,6 +9,8 @@ struct ReceiptSaverApp: App {
     @Environment(\.scenePhase) private var scenePhase
 
     init() {
+        // First, so a scan request that cold-starts the app isn't lost.
+        ScanRequest.handler = { AppModel.shared.scanRequested = true }
         appModel = AppModel.shared
         NotificationRouter.install()
     }
