@@ -213,4 +213,33 @@ private func withStore(_ body: (ReceiptStore, ImageStore) async throws -> Void) 
             #expect(try await store.unprocessedReceiptIDs() == [id])
         }
     }
+
+    @Test func pagesAreReadInOrderAndOneFailureKeepsTheRest() async throws {
+        try await withStore { store, images in
+            struct Failure: Error {}
+            // The stand-in tells the pages apart by height.
+            let pages = [300, 310, 320].map { height in
+                let context = CGContext(
+                    data: nil, width: 200, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+                    space: CGColorSpaceCreateDeviceRGB(),
+                    bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+                context.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: 1))
+                context.fill(CGRect(x: 0, y: 0, width: 200, height: height))
+                return context.makeImage()!
+            }
+            let id = try await store.createReceipt(pages: pages, collection: .personal)
+            let recognizer = TextRecognizer { page in
+                if page.height == 310 { throw Failure() }
+                return ["page \(page.height)"]
+            }
+            let processor = ReceiptProcessor(
+                store: store, images: images, recognizer: recognizer,
+                extractor: FixedExtractor(values: ExtractedFieldValues()),
+                geocoder: FakeGeocoder(result: nil))
+            await processor.process(id)
+            let record = try #require(try await store.snapshot(id))
+            #expect(record.recognizedText == "page 300\npage 320")
+            #expect(record.processedAt != nil)
+        }
+    }
 }

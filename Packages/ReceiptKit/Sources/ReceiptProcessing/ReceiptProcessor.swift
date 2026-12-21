@@ -3,9 +3,10 @@ import Foundation
 import ImageIO
 import ReceiptCore
 
-/// Runs a saved receipt through processing: load pages → recognize text → extract fields →
-/// detect barcodes → geocode the address → `ReceiptStore.applyExtracted` (which also applies
-/// the store's return policy). Each stage's errors are swallowed, so the receipt always stays
+/// Runs a saved receipt through processing: for each page, load it and read its text and
+/// barcodes → extract fields → geocode the address → `ReceiptStore.applyExtracted` (which also
+/// applies the store's return policy). A barcode's `pageIndex` is its page's position in
+/// `pageFileNames`, also when an earlier page couldn't be loaded. Each stage's errors are swallowed, so the receipt always stays
 /// saved, with `needsReview` left as it was. If the receipt is deleted meanwhile,
 /// `applyExtracted` finds nothing and the run ends without writing anything.
 /// A finished run sets `processedAt` (a blank scan too); a run where text recognition
@@ -36,27 +37,43 @@ public actor ReceiptProcessor {
     public func process(_ id: UUID) async {
         guard let record = try? await store.snapshot(id) else { return }
 
-        let pages = record.pageFileNames.compactMap { loadImage(images.url(for: $0, receipt: id)) }
-        if Task.isCancelled { return }
-
-        let text: String
-        var recognitionFailed = false
-        do {
-            text = try await recognizer.recognize(pages)
-        } catch {
-            text = ""
-            recognitionFailed = true
+        // One page at a time, so only one decoded page is in memory, and none during the
+        // slower steps after. Text and barcodes are read from a page at the same time.
+        var pageTexts: [String] = []
+        var readablePages = 0
+        var failedPages = 0
+        // Nil once any page's detection fails: the receipt's barcodes are then left as they were.
+        var barcodes: [DetectedBarcode]? = []
+        for (index, name) in record.pageFileNames.enumerated() {
+            if Task.isCancelled { return }
+            guard let page = loadImage(images.url(for: name, receipt: id)) else { continue }
+            readablePages += 1
+            async let pageText = recognizer.recognize([page])
+            async let pageCodes = Barcodes.detect(in: page, pageIndex: index)
+            do {
+                let text = try await pageText
+                if !text.isEmpty { pageTexts.append(text) }
+            } catch {
+                failedPages += 1
+            }
+            if let codes = try? await pageCodes {
+                barcodes?.append(contentsOf: codes)
+            } else {
+                barcodes = nil
+            }
         }
         if Task.isCancelled { return }
+
+        // As `TextRecognizer.recognize` over all pages: failed only if every page failed.
+        let recognitionFailed = readablePages > 0 && failedPages == readablePages
+        let text = pageTexts.joined(separator: "\n")
 
         var values = ExtractedFieldValues()
         if !text.isEmpty, let extracted = try? await extractor.extract(from: text) {
             values = extracted
         }
         values.recognizedText = recognitionFailed ? nil : text
-        if Task.isCancelled { return }
-
-        values.barcodes = try? await Barcodes.detect(in: pages)
+        values.barcodes = barcodes
         if Task.isCancelled { return }
 
         if let address = values.merchantAddress, !address.isEmpty,

@@ -39,17 +39,21 @@ public enum Barcodes {
     public static func detect(in pages: [CGImage]) async throws -> [DetectedBarcode] {
         var found: [DetectedBarcode] = []
         for (pageIndex, page) in pages.enumerated() {
-            let observations = try await DetectBarcodesRequest().perform(on: page)
-            for observation in observations {
-                guard let payload = observation.payloadString, !payload.isEmpty else { continue }
-                found.append(DetectedBarcode(
-                    symbology: name(for: observation.symbology),
-                    payload: payload,
-                    pageIndex: pageIndex,
-                    boundingBox: observation.boundingBox.cgRect))
-            }
+            found += try await detect(in: page, pageIndex: pageIndex)
         }
         return found
+    }
+
+    /// Detects the barcodes on one page; `pageIndex` is recorded on each.
+    public static func detect(in page: CGImage, pageIndex: Int) async throws -> [DetectedBarcode] {
+        try await DetectBarcodesRequest().perform(on: page).compactMap { observation in
+            guard let payload = observation.payloadString, !payload.isEmpty else { return nil }
+            return DetectedBarcode(
+                symbology: name(for: observation.symbology),
+                payload: payload,
+                pageIndex: pageIndex,
+                boundingBox: observation.boundingBox.cgRect)
+        }
     }
 
     /// The code to show by default: linear codes beat 2D codes, then longer all-numeric

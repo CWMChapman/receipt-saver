@@ -54,18 +54,22 @@ public struct ImageStore: Sendable {
 
     /// Writes `page-0.heic` ... and `thumbnail.heic`; returns the page file names.
     /// On failure the partially written folder is removed.
-    public func savePages(_ pages: [CGImage], for id: UUID) throws -> [String] {
+    /// Encoding is slow, so it runs off the caller's actor, the files in parallel.
+    @concurrent
+    public func savePages(_ pages: [CGImage], for id: UUID) async throws -> [String] {
         guard let first = pages.first else { throw StoreError.noPages }
         let dir = folder(for: id)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let names = pages.indices.map { "page-\($0).heic" }
         do {
-            var names: [String] = []
-            for (index, page) in pages.enumerated() {
-                let name = "page-\(index).heic"
-                try write(page, to: url(for: name, receipt: id))
-                names.append(name)
+            // Leaves only once every child has finished, so the cleanup below can't race a write.
+            try await withThrowingTaskGroup(of: Void.self) { group in
+                for (name, page) in zip(names, pages) {
+                    group.addTask { try write(page, to: url(for: name, receipt: id)) }
+                }
+                group.addTask { try write(Self.thumbnail(of: first), to: thumbnailURL(for: id)) }
+                try await group.waitForAll()
             }
-            try write(Self.thumbnail(of: first), to: thumbnailURL(for: id))
             return names
         } catch {
             try? FileManager.default.removeItem(at: dir)

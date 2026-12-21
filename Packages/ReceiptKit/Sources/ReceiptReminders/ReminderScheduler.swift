@@ -41,6 +41,21 @@ public struct ReminderScheduler: Sendable {
         ("return-\(receiptID)-early", "return-\(receiptID)-dayof")
     }
 
+    /// The receipt a reminder identifier made by `identifiers(for:)` belongs to; nil for any other string.
+    static func receiptID(fromIdentifier identifier: String) -> UUID? {
+        let prefix = "return-"
+        guard identifier.hasPrefix(prefix) else { return nil }
+        for suffix in ["-early", "-dayof"] where identifier.hasSuffix(suffix) {
+            return UUID(uuidString: String(identifier.dropFirst(prefix.count).dropLast(suffix.count)))
+        }
+        return nil
+    }
+
+    /// The receipts with at least one reminder pending, read in one call to the center.
+    public func receiptIDsWithPendingReminders() async -> Set<UUID> {
+        Set(await center.pendingNotificationRequestIdentifiers().compactMap(Self.receiptID(fromIdentifier:)))
+    }
+
     /// Replaces any pending reminders for the receipt. Only an open return with
     /// a return-by date gets reminders, and never for a time already past.
     public func reschedule(

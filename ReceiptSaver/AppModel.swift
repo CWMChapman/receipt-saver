@@ -332,20 +332,34 @@ final class AppModel {
     /// stored as `reminderSelection`, and each receipt's queued work re-reads the receipt and
     /// decides against it. So a receipt the processing queue finishes (and schedules) while
     /// this pass runs is not cancelled by a stale "no return-by" view of it.
+    ///
+    /// Only receipts that could need a change are visited: those with reminders pending (read
+    /// from the system once) and those selected. Any other receipt has no reminders and gets
+    /// none, so it is skipped; if it changes later, that change reschedules it. A pending
+    /// reminder whose receipt is gone is cancelled too.
     func rescheduleAllReminders(requestingAuthorization: Bool = true) async {
-        let records: [ReceiptRecord]
+        let states: [ReturnState]
         do {
-            records = try await store.allRecords()
+            states = try await store.returnStates()
         } catch {
-            Self.logger.error("allRecords failed: \(error, privacy: .public)")
+            Self.logger.error("returnStates failed: \(error, privacy: .public)")
             return
         }
-        reminderSelection = ReminderSelection.select(
-            records.map { ($0.id, $0.returnByDate, $0.returnStatus) },
+        let selection = ReminderSelection.select(
+            states.map { ($0.id, $0.returnByDate, $0.returnStatus) },
             now: .now, hour: Self.reminderHour, calendar: .autoupdatingCurrent)
-        for record in records {
+        reminderSelection = selection
+        // Work already queued may have decided against the previous selection; once it has
+        // finished, whatever it scheduled shows up as pending below.
+        for task in Array(reminderQueue.values) {
+            await task.value
+        }
+        guard !Task.isCancelled else { return }
+        let pending = await Self.makeScheduler().receiptIDsWithPendingReminders()
+        // Cancellations first, so the pending count never passes the cap on the way.
+        for id in Array(pending.subtracting(selection.ids)) + Array(selection.ids) {
             guard !Task.isCancelled else { return }
-            await rescheduleReminders(for: record.id, requestingAuthorization: requestingAuthorization)
+            await rescheduleReminders(for: id, requestingAuthorization: requestingAuthorization)
         }
     }
 

@@ -159,4 +159,18 @@ private func scheduler(_ center: FakeCenter, leadDays: Int = 3) -> ReminderSched
         #expect(!early.body.contains("%"))
         #expect(!dayOf.body.contains("%"))
     }
+
+    @Test func pendingReceiptIDsComeFromReminderIdentifiers() async throws {
+        let center = FakeCenter()
+        let other = UUID()
+        for stray in ["something-else", "return-not-a-uuid-early"] {
+            try await center.add(UNNotificationRequest(
+                identifier: stray, content: UNMutableNotificationContent(), trigger: nil))
+        }
+        await scheduler(center).reschedule(
+            receiptID: id, merchant: "Target", returnBy: returnBy, status: .open, now: date(3, 1, 12))
+        await scheduler(center, leadDays: 0).reschedule(
+            receiptID: other, merchant: nil, returnBy: returnBy, status: .open, now: date(3, 1, 12))
+        #expect(await scheduler(center).receiptIDsWithPendingReminders() == [id, other])
+    }
 }

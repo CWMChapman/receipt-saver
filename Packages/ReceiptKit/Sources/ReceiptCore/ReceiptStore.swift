@@ -23,6 +23,13 @@ public enum ImportOutcome: Sendable, Equatable {
     case skipped
 }
 
+/// What reminders need to know about a receipt.
+public struct ReturnState: Sendable, Equatable {
+    public let id: UUID
+    public let returnByDate: Date?
+    public let returnStatus: ReturnStatus
+}
+
 /// A user's edits to a receipt. For each field, `nil` means "no change" and
 /// `.some(nil)` means "clear it". Every field set here except `notes` is
 /// recorded in `userEditedFields`, so later extraction never overwrites it.
@@ -72,10 +79,11 @@ public actor ReceiptStore: ModelActor {
     // MARK: - Create / delete
 
     /// Saves the page images first, then inserts the receipt with `needsReview = true`.
-    /// If the insert fails, the images are removed again.
+    /// If the insert fails, the images are removed again. The images are encoded off this
+    /// actor, so other calls are served meanwhile; none of them can know the new id yet.
     public func createReceipt(pages: [CGImage], collection: CollectionID) async throws -> UUID {
         let id = UUID()
-        let names = try imageStore.savePages(pages, for: id)
+        let names = try await imageStore.savePages(pages, for: id)
         do {
             let receipt = Receipt()
             receipt.id = id
@@ -298,6 +306,16 @@ public actor ReceiptStore: ModelActor {
     public func allRecords() async throws -> [ReceiptRecord] {
         try modelContext.fetch(FetchDescriptor<Receipt>(sortBy: [SortDescriptor(\.createdAt)]))
             .map(ReceiptRecord.init)
+    }
+
+    /// Every receipt's return-by date and status, in no particular order, without loading
+    /// the rest of each record (recognized text, barcodes).
+    public func returnStates() async throws -> [ReturnState] {
+        var descriptor = FetchDescriptor<Receipt>()
+        descriptor.propertiesToFetch = [\.id, \.returnByDate, \.returnStatusRaw]
+        return try modelContext.fetch(descriptor).map {
+            ReturnState(id: $0.id, returnByDate: $0.returnByDate, returnStatus: $0.returnStatus)
+        }
     }
 
     /// Receipts whose processing never finished, oldest first: `processedAt` is nil and

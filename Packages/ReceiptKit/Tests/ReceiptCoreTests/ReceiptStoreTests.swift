@@ -231,7 +231,7 @@ private func day(_ y: Int, _ m: Int, _ d: Int) -> Date {
     @Test func deleteMissingIdRemovesOrphanFolder() async throws {
         try await withStore { store, images in
             let id = UUID()
-            _ = try images.savePages([makePage()], for: id)
+            _ = try await images.savePages([makePage()], for: id)
             try await store.delete(id)
             #expect(!FileManager.default.fileExists(atPath: images.folder(for: id).path))
             try await store.delete(id) // already gone: still success
@@ -707,6 +707,21 @@ private func day(_ y: Int, _ m: Int, _ d: Int) -> Date {
             #expect(try await store.snapshot(b)?.merchantName == "PJYSK")
             let next = try await scanned(store, name: "PJYSK", address: "Eksempelvej 1, 1000 København")
             #expect(try await store.snapshot(next)?.merchantName == "PJYSK")
+        }
+    }
+
+    @Test func returnStatesCoverEveryReceipt() async throws {
+        try await withStore { store, _ in
+            let untracked = try await store.createReceipt(pages: [makePage()], collection: .personal)
+            let open = try await store.createReceipt(pages: [makePage()], collection: .family)
+            var edits = FieldEdits()
+            edits.returnByDate = .some(day(2027, 2, 1))
+            try await store.applyUserEdits(edits, to: open)
+
+            let states = try await store.returnStates()
+            #expect(states.count == 2)
+            #expect(states.contains(ReturnState(id: untracked, returnByDate: nil, returnStatus: .none)))
+            #expect(states.contains(ReturnState(id: open, returnByDate: day(2027, 2, 1), returnStatus: .open)))
         }
     }
 }
