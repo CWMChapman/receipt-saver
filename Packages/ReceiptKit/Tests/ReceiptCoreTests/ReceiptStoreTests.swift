@@ -724,4 +724,33 @@ private func day(_ y: Int, _ m: Int, _ d: Int) -> Date {
             #expect(states.contains(ReturnState(id: open, returnByDate: day(2027, 2, 1), returnStatus: .open)))
         }
     }
+
+    @Test func receiptIDsForMerchantKeyMatchNormalizedNames() async throws {
+        try await withStore { store, _ in
+            let first = try await store.createReceipt(pages: [makePage()], collection: .personal)
+            let second = try await store.createReceipt(pages: [makePage()], collection: .family)
+            let other = try await store.createReceipt(pages: [makePage()], collection: .personal)
+            _ = try await store.createReceipt(pages: [makePage()], collection: .personal) // no name
+            #expect(try await store.applyExtracted(ExtractedFieldValues(merchantName: "TARGET #1234"), to: first))
+            #expect(try await store.applyExtracted(ExtractedFieldValues(merchantName: "Target Store"), to: second))
+            #expect(try await store.applyExtracted(ExtractedFieldValues(merchantName: "Costco"), to: other))
+
+            let key = MerchantNameNormalizer.normalize("Target")
+            #expect(try await store.receiptIDs(forMerchantKey: key) == [first, second])
+            #expect(try await store.receiptIDs(forMerchantKey: "ikea").isEmpty)
+        }
+    }
+
+    @Test func receiptCountTaggedIgnoresCase() async throws {
+        try await withStore { store, _ in
+            let a = try await store.createReceipt(pages: [makePage()], collection: .personal)
+            let b = try await store.createReceipt(pages: [makePage()], collection: .family)
+            _ = try await store.createReceipt(pages: [makePage()], collection: .personal)
+            try await store.setTags(["Tax", "HSA"], on: a)
+            try await store.setTags(["tax"], on: b)
+            #expect(try await store.receiptCount(taggedWith: "TAX") == 2)
+            #expect(try await store.receiptCount(taggedWith: "HSA") == 1)
+            #expect(try await store.receiptCount(taggedWith: "Warranty") == 0)
+        }
+    }
 }

@@ -318,6 +318,26 @@ public actor ReceiptStore: ModelActor {
         }
     }
 
+    /// The receipts whose store name normalizes (`MerchantNameNormalizer`) to `key`, in any
+    /// collection, oldest first. Loads only ids and names.
+    public func receiptIDs(forMerchantKey key: String) async throws -> [UUID] {
+        var descriptor = FetchDescriptor<Receipt>(
+            predicate: #Predicate { $0.merchantName != nil }, sortBy: [SortDescriptor(\.createdAt)])
+        descriptor.propertiesToFetch = [\.id, \.merchantName]
+        return try modelContext.fetch(descriptor)
+            .filter { MerchantNameNormalizer.normalize($0.merchantName ?? "") == key }
+            .map(\.id)
+    }
+
+    /// How many receipts carry the tag (ignoring case, like the tag filter). Loads only tags.
+    public func receiptCount(taggedWith name: String) async throws -> Int {
+        var descriptor = FetchDescriptor<Receipt>()
+        descriptor.propertiesToFetch = [\.tagNames]
+        return try modelContext.fetch(descriptor).count { receipt in
+            receipt.tagNames.contains { $0.caseInsensitiveCompare(name) == .orderedSame }
+        }
+    }
+
     /// Receipts whose processing never finished, oldest first: `processedAt` is nil and
     /// there is no recognized text and no barcode. (A record imported from an archive made
     /// before `processedAt` existed has text or barcodes and counts as processed.)

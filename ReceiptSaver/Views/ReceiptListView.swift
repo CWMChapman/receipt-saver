@@ -21,20 +21,34 @@ struct ReceiptSections {
     /// In the Return soon sidebar view (`filter.returnableOnly`) every receipt is
     /// returnable, so they form one list ordered by return-by and no month sections.
     init(receipts: [Receipt], filter: ReceiptFilter, now: Date, calendar: Calendar = .current) {
-        let matching = receipts.filter { ReceiptSearch.matches($0, filter: filter, now: now) }
-        let soon = matching
-            .filter { ReturnWindow.isReturnSoon($0, now: now) }
-            .sorted { ($0.returnByDate ?? .distantFuture) < ($1.returnByDate ?? .distantFuture) }
-        returnSoon = soon
+        // This runs on every keystroke in the search field, over every receipt: the filter
+        // is prepared once, and each receipt is checked for "return soon" once.
+        let matcher = ReceiptSearch.Matcher(filter: filter, now: now)
+        var soon: [Receipt] = []
+        var rest: [Receipt] = []
+        for receipt in receipts where matcher.matches(receipt) {
+            if matcher.isReturnSoon(receipt) {
+                soon.append(receipt)
+            } else {
+                rest.append(receipt)
+            }
+        }
+        returnSoon = soon.sorted { ($0.returnByDate ?? .distantFuture) < ($1.returnByDate ?? .distantFuture) }
 
         if filter.returnableOnly {
             months = []
             return
         }
-        let soonIDs = Set(soon.map(\.id))
-        let rest = matching.filter { !soonIDs.contains($0.id) }
-        let grouped = Dictionary(grouping: rest) { receipt in
-            calendar.dateInterval(of: .month, for: Self.sortDate(receipt))?.start ?? Self.sortDate(receipt)
+        // Receipts cluster in a few months, so the calendar is asked once per month, not per receipt.
+        var knownMonths: [DateInterval] = []
+        let grouped = Dictionary(grouping: rest) { receipt -> Date in
+            let date = Self.sortDate(receipt)
+            if let known = knownMonths.first(where: { $0.start <= date && date < $0.end }) {
+                return known.start
+            }
+            guard let month = calendar.dateInterval(of: .month, for: date) else { return date }
+            knownMonths.append(month)
+            return month.start
         }
         months = grouped
             .map { start, receipts in

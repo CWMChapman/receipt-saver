@@ -23,15 +23,36 @@ public struct ReceiptFilter: Sendable, Equatable {
 /// thousands at most, so this is deliberately not a database predicate.
 public enum ReceiptSearch {
     public static func matches(_ receipt: Receipt, filter: ReceiptFilter, now: Date) -> Bool {
-        if let collection = filter.collection, receipt.collection != collection { return false }
-        if let tag = filter.tag,
-           !receipt.tagNames.contains(where: { $0.caseInsensitiveCompare(tag) == .orderedSame }) {
-            return false
-        }
-        if filter.returnableOnly && !ReturnWindow.isReturnSoon(receipt, now: now) { return false }
+        Matcher(filter: filter, now: now).matches(receipt)
+    }
 
-        let tokens = filter.text.split(whereSeparator: \.isWhitespace).map(String.init)
-        return tokens.allSatisfy { matches(token: $0, receipt: receipt) }
+    /// A filter prepared for checking many receipts: the search text is split and the start
+    /// of today worked out once, not per receipt.
+    public struct Matcher: Sendable {
+        private let filter: ReceiptFilter
+        private let tokens: [String]
+        private let startOfToday: Date
+
+        public init(filter: ReceiptFilter, now: Date) {
+            self.filter = filter
+            tokens = filter.text.split(whereSeparator: \.isWhitespace).map(String.init)
+            startOfToday = Calendar.current.startOfDay(for: now)
+        }
+
+        public func matches(_ receipt: Receipt) -> Bool {
+            if let collection = filter.collection, receipt.collection != collection { return false }
+            if let tag = filter.tag,
+               !receipt.tagNames.contains(where: { $0.caseInsensitiveCompare(tag) == .orderedSame }) {
+                return false
+            }
+            if filter.returnableOnly && !isReturnSoon(receipt) { return false }
+            return tokens.allSatisfy { ReceiptSearch.matches(token: $0, receipt: receipt) }
+        }
+
+        /// `ReturnWindow.isReturnSoon` as of this matcher's `now`.
+        public func isReturnSoon(_ receipt: Receipt) -> Bool {
+            ReturnWindow.isReturnSoon(receipt, startOfToday: startOfToday)
+        }
     }
 
     private static func matches(token: String, receipt: Receipt) -> Bool {

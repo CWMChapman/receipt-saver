@@ -57,6 +57,8 @@ final class AppModel {
     /// Queued or being processed right now; enqueuing one of these again does nothing.
     @ObservationIgnored private var processingIDs: Set<UUID> = []
     @ObservationIgnored private var processingWorker: Task<Void, Never>?
+    /// Receipts the unfinished-processing sweep has already queued since launch.
+    @ObservationIgnored private var sweptIDs: Set<UUID> = []
 
     private static let logger = Logger(subsystem: "ReceiptSaver", category: "AppModel")
     /// Reminders come at 09:00 local time.
@@ -151,7 +153,9 @@ final class AppModel {
     }
 
     /// Queues every receipt whose processing never finished (e.g. the app was quit
-    /// mid-way, or text recognition failed), oldest first.
+    /// mid-way, or text recognition failed), oldest first. Each receipt is queued by this
+    /// sweep once per launch: one whose pages can't be read would otherwise be processed
+    /// again every time the app came to the front. "Read Receipt Again" still works.
     func processUnfinishedReceipts() async {
         let ids: [UUID]
         do {
@@ -160,7 +164,7 @@ final class AppModel {
             Self.logger.error("unprocessedReceiptIDs failed: \(error, privacy: .public)")
             return
         }
-        for id in ids {
+        for id in ids where sweptIDs.insert(id).inserted {
             enqueueProcessing(id)
         }
     }
@@ -214,9 +218,7 @@ final class AppModel {
 
     /// How many receipts carry the tag (ignoring case, like the tag filter).
     func receiptCount(taggedWith name: String) async throws -> Int {
-        try await store.allRecords().count { record in
-            record.tagNames.contains { $0.caseInsensitiveCompare(name) == .orderedSame }
-        }
+        try await store.receiptCount(taggedWith: name)
     }
 
     /// Why `name` can't be used for a new tag, or for renaming `renaming`; nil if it can.
@@ -308,15 +310,15 @@ final class AppModel {
     func rescheduleReminders(forMerchant merchant: String) async {
         let key = MerchantNameNormalizer.normalize(merchant)
         guard !key.isEmpty else { return }
-        let records: [ReceiptRecord]
+        let ids: [UUID]
         do {
-            records = try await store.allRecords()
+            ids = try await store.receiptIDs(forMerchantKey: key)
         } catch {
-            Self.logger.error("allRecords failed: \(error, privacy: .public)")
+            Self.logger.error("receiptIDs(forMerchantKey:) failed: \(error, privacy: .public)")
             return
         }
-        for record in records where MerchantNameNormalizer.normalize(record.merchantName ?? "") == key {
-            await rescheduleReminders(for: record.id)
+        for id in ids {
+            await rescheduleReminders(for: id)
         }
     }
 

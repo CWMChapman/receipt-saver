@@ -44,7 +44,12 @@ public enum ReturnWindow {
 
     /// Open, and the return-by date is on or after the start of today.
     public static func isReturnSoon(_ r: Receipt, now: Date) -> Bool {
+        isReturnSoon(r, startOfToday: Calendar.current.startOfDay(for: now))
+    }
+
+    /// The same, for callers checking many receipts that work out the start of today once.
+    public static func isReturnSoon(_ r: Receipt, startOfToday: Date) -> Bool {
         guard r.returnStatus == .open, let by = r.returnByDate else { return false }
-        return by >= Calendar.current.startOfDay(for: now)
+        return by >= startOfToday
     }
 }
