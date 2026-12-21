@@ -23,6 +23,14 @@ public enum ImportOutcome: Sendable, Equatable {
     case skipped
 }
 
+/// What Find Receipt should show for a phrase.
+public enum FindResult: Sendable, Equatable {
+    /// Exactly one receipt matches: open it.
+    case open(UUID)
+    /// Several or none match: show the list searched for this text.
+    case list(String)
+}
+
 /// What reminders need to know about a receipt.
 public struct ReturnState: Sendable, Equatable {
     public let id: UUID
@@ -359,6 +367,69 @@ public actor ReceiptStore: ModelActor {
     public func allPolicies() async throws -> [MerchantPolicyRecord] {
         try modelContext.fetch(FetchDescriptor<MerchantPolicy>(sortBy: [SortDescriptor(\.createdAt)]))
             .map(MerchantPolicyRecord.init)
+    }
+
+    /// These receipts, in the order given. Ids with no receipt (deleted since) are left out.
+    public func records(for ids: [UUID]) async throws -> [ReceiptRecord] {
+        let found = try modelContext.fetch(FetchDescriptor<Receipt>(predicate: #Predicate { ids.contains($0.id) }))
+        let byID = Dictionary(found.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        return ids.compactMap { byID[$0].map(ReceiptRecord.init) }
+    }
+
+    public func allReceiptIDs() async throws -> Set<UUID> {
+        var descriptor = FetchDescriptor<Receipt>()
+        descriptor.propertiesToFetch = [\.id]
+        return Set(try modelContext.fetch(descriptor).map(\.id))
+    }
+
+    // MARK: - Search
+
+    /// The receipts, in any collection, that the app's search field would find for `text`,
+    /// newest first. Blank text finds nothing.
+    public func search(text: String, limit: Int) async throws -> [ReceiptRecord] {
+        try matches(text).prefix(limit).map(ReceiptRecord.init)
+    }
+
+    /// The newest receipts in any collection.
+    public func recentRecords(limit: Int) async throws -> [ReceiptRecord] {
+        try newestFirst().prefix(limit).map(ReceiptRecord.init)
+    }
+
+    /// What to show for a phrase typed or spoken to Find Receipt. If the phrase as given
+    /// matches nothing, tries once more without filler words, since "Which receipt?" tends to
+    /// be answered "the Target receipt". `.list` carries the text that found its receipts.
+    public func find(text: String) async throws -> FindResult {
+        let phrase = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let result = try result(for: phrase) { return result }
+        let words = phrase.split(whereSeparator: \.isWhitespace).map(String.init)
+        let telling = words.filter { !Self.fillerWords.contains($0.lowercased()) }
+        if telling.count < words.count, let result = try result(for: telling.joined(separator: " ")) {
+            return result
+        }
+        return .list(phrase)
+    }
+
+    private static let fillerWords: Set<String> = [
+        "a", "an", "the", "my", "from", "for", "receipt", "receipts",
+    ]
+
+    /// Nil when nothing matches.
+    private func result(for text: String) throws -> FindResult? {
+        let found = try matches(text)
+        guard let first = found.first else { return nil }
+        return found.count == 1 ? .open(first.id) : .list(text)
+    }
+
+    private func matches(_ text: String) throws -> [Receipt] {
+        guard text.contains(where: { !$0.isWhitespace }) else { return [] }
+        let matcher = ReceiptSearch.Matcher(filter: ReceiptFilter(text: text), now: .now)
+        return try newestFirst().filter(matcher.matches)
+    }
+
+    /// By purchase date, or when it was added if that is unknown.
+    private func newestFirst() throws -> [Receipt] {
+        try modelContext.fetch(FetchDescriptor<Receipt>())
+            .sorted { ($0.purchaseDate ?? $0.createdAt) > ($1.purchaseDate ?? $1.createdAt) }
     }
 
     // MARK: - Archive import
