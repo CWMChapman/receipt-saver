@@ -32,6 +32,10 @@ final class AppModel {
     /// Map previews of receipts' printed addresses, cached in Caches/MapSnapshots
     /// (the cache creates the folder on its first write).
     let mapSnapshots: MapSnapshotCache
+    /// Nil when nothing should reach the system's search: previews and temporary storage.
+    @ObservationIgnored private let spotlight: SpotlightIndexer?
+    /// When the last full Spotlight pass was started; nil until the first since launch.
+    @ObservationIgnored private var lastSpotlightPass: Date?
 
     // One-shot requests from outside any window (notification tap, App Intents — Task 17).
     // The active window consumes each one and clears it, so only one window reacts.
@@ -71,7 +75,10 @@ final class AppModel {
     /// Reminders come at 09:00 local time.
     private static let reminderHour = 9
 
-    init(modelContainer: ModelContainer, imageStore: ImageStore, launchError: String? = nil) {
+    init(
+        modelContainer: ModelContainer, imageStore: ImageStore, launchError: String? = nil,
+        indexesSpotlight: Bool = false
+    ) {
         self.modelContainer = modelContainer
         self.imageStore = imageStore
         let store = ReceiptStore(modelContainer: modelContainer, imageStore: imageStore)
@@ -85,6 +92,11 @@ final class AppModel {
         self.tags = TagLibrary(defaults: .standard)
         self.mapSnapshots = MapSnapshotCache(directory: URL.cachesDirectory
             .appendingPathComponent("MapSnapshots", isDirectory: true))
+        self.spotlight = indexesSpotlight
+            ? SpotlightIndexer(
+                store: store,
+                stateURL: URL.applicationSupportDirectory.appendingPathComponent("SpotlightIndexedIDs.json"))
+            : nil
         self.lastError = launchError
     }
 
@@ -94,7 +106,7 @@ final class AppModel {
         do {
             let container = try makeModelContainer(inMemory: false)
             let images = try ImageStore.appDefault()
-            return AppModel(modelContainer: container, imageStore: images)
+            return AppModel(modelContainer: container, imageStore: images, indexesSpotlight: true)
         } catch {
             logger.error("Persistent storage unavailable: \(error, privacy: .private)")
             let images = ImageStore(root: FileManager.default.temporaryDirectory
@@ -183,13 +195,28 @@ final class AppModel {
 
     /// Call at launch and whenever the app becomes active: sweeps for unfinished
     /// processing, and the first time also reconciles all reminders a little later, off
-    /// the launch path (without asking for notification permission).
+    /// the launch path (without asking for notification permission). Also keeps Spotlight going.
     func appBecameActive() {
+        updateSpotlight()
         Task {
             await processUnfinishedReceipts()
             guard !didScheduleLaunchReconcile else { return }
             didScheduleLaunchReconcile = true
             scheduleReminderReconcile(after: .seconds(2), requestingAuthorization: false)
+        }
+    }
+
+    /// Follows changes from the first activation on, and re-indexes everything shortly after
+    /// launch and on the first activation of each later day (a "Return by" line whose date has
+    /// passed goes away).
+    private func updateSpotlight() {
+        guard let spotlight else { return }
+        spotlight.start()
+        if let last = lastSpotlightPass, Calendar.current.isDateInToday(last) { return }
+        lastSpotlightPass = .now
+        Task(priority: .utility) {
+            try? await Task.sleep(for: .seconds(3))
+            await spotlight.runFullPass()
         }
     }
 
