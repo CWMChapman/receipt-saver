@@ -2,12 +2,25 @@ import SwiftUI
 import CoreGraphics
 
 /// The receipt's page images, pageable and zoomable (pinch or trackpad magnify, double-tap
-/// to reset, drag to pan while zoomed). A paged `TabView` on iPhone and iPad; on the Mac a
-/// horizontally paging scroll view with previous/next buttons.
+/// to zoom in where tapped and again to zoom out, drag to pan while zoomed). A paged
+/// `TabView` on iPhone and iPad; on the Mac a horizontally paging scroll view with
+/// previous/next buttons.
+/// Embedded, a single tap calls `onOpenPage` with the page shown. Full screen, pages load
+/// at full resolution so small print stays sharp when zoomed.
 struct ReceiptPagesView: View {
     let pageURLs: [URL]
+    var isFullScreen = false
+    var onOpenPage: ((Int) -> Void)?
 
-    @State private var current = 0
+    @State private var current: Int
+
+    init(pageURLs: [URL], startPage: Int = 0, isFullScreen: Bool = false,
+         onOpenPage: ((Int) -> Void)? = nil) {
+        self.pageURLs = pageURLs
+        self.isFullScreen = isFullScreen
+        self.onOpenPage = onOpenPage
+        _current = State(initialValue: pageURLs.indices.contains(startPage) ? startPage : 0)
+    }
 
     var body: some View {
         if pageURLs.isEmpty {
@@ -23,7 +36,7 @@ struct ReceiptPagesView: View {
         #if os(iOS)
         TabView(selection: $current) {
             ForEach(pageURLs.indices, id: \.self) { index in
-                ZoomablePage(url: pageURLs[index], number: index + 1, count: pageURLs.count)
+                page(index)
                     .tag(index)
             }
         }
@@ -34,7 +47,7 @@ struct ReceiptPagesView: View {
             ScrollView(.horizontal) {
                 LazyHStack(spacing: 0) {
                     ForEach(pageURLs.indices, id: \.self) { index in
-                        ZoomablePage(url: pageURLs[index], number: index + 1, count: pageURLs.count)
+                        page(index)
                             .containerRelativeFrame(.horizontal)
                             .id(index)
                     }
@@ -70,11 +83,23 @@ struct ReceiptPagesView: View {
     }
 }
 
-/// One page, loaded off the main actor at a size good for zooming.
+extension ReceiptPagesView {
+    fileprivate func page(_ index: Int) -> ZoomablePage {
+        ZoomablePage(
+            url: pageURLs[index], number: index + 1, count: pageURLs.count,
+            maxPixelSize: isFullScreen ? nil : 3000,
+            onTap: onOpenPage.map { open in { open(index) } })
+    }
+}
+
+/// One page, loaded off the main actor: downsampled to `maxPixelSize`, or full size when nil.
 private struct ZoomablePage: View {
     let url: URL
     let number: Int
     let count: Int
+    let maxPixelSize: Int?
+    /// A single tap; nil means single taps do nothing.
+    let onTap: (() -> Void)?
 
     @State private var image: CGImage?
     @State private var didFail = false
@@ -82,8 +107,10 @@ private struct ZoomablePage: View {
     @State private var gestureZoom: CGFloat = 1
     @State private var offset: CGSize = .zero
     @State private var dragOffset: CGSize = .zero
+    @State private var size: CGSize = .zero
 
-    private static let maxZoom: CGFloat = 5
+    private static let maxZoom: CGFloat = 8
+    private static let doubleTapZoom: CGFloat = 3
 
     private var label: Text {
         count > 1 ? Text("Receipt page \(number) of \(count)") : Text("Receipt image")
@@ -104,9 +131,14 @@ private struct ZoomablePage: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .clipped()
                     .contentShape(.rect)
+                    .onGeometryChange(for: CGSize.self) { $0.size } action: { size = $0 }
                     .gesture(magnify)
                     .gesture(pan, isEnabled: zoom > 1)
-                    .onTapGesture(count: 2) { reset() }
+                    // The double tap is declared first so a single tap waits to rule it out.
+                    .onTapGesture(count: 2) { location in toggleZoom(at: location) }
+                    .onTapGesture { onTap?() }
+                    .accessibilityAddTraits(onTap == nil ? [] : .isButton)
+                    .accessibilityHint(onTap == nil ? Text("") : Text("Opens the receipt full screen"))
                     .accessibilityZoomAction { action in
                         switch action.direction {
                         case .zoomIn: zoom = min(Self.maxZoom, zoom * 1.5)
@@ -125,7 +157,7 @@ private struct ZoomablePage: View {
             }
         }
         .task(id: url) {
-            image = await ReceiptImageLoading.load(url, maxPixelSize: 3000)
+            image = await ReceiptImageLoading.load(url, maxPixelSize: maxPixelSize)
             didFail = image == nil
         }
     }
@@ -148,6 +180,18 @@ private struct ZoomablePage: View {
                 offset.height += value.translation.height
                 dragOffset = .zero
             }
+    }
+
+    /// Zoomed out: zooms in keeping the tapped point under the finger. Zoomed in: zooms out.
+    /// `scaleEffect` scales about the center, so a point `p` from the center lands at
+    /// `p * zoom`; offsetting by `p * (1 - zoom)` puts it back where it was.
+    private func toggleZoom(at location: CGPoint) {
+        guard zoom == 1 else { return reset() }
+        let fromCenter = CGSize(width: location.x - size.width / 2, height: location.y - size.height / 2)
+        withAnimation {
+            zoom = Self.doubleTapZoom
+            offset = CGSize(width: fromCenter.width * (1 - zoom), height: fromCenter.height * (1 - zoom))
+        }
     }
 
     private func reset() {

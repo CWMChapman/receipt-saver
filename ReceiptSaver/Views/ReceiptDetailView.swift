@@ -29,6 +29,8 @@ private struct ReceiptDetailContent: View {
     @Query private var matches: [Receipt]
     @State private var isEditing = false
     @State private var isShowingBarcode = false
+    /// The page tapped to open the receipt full screen; nil while it isn't open.
+    @State private var openedPage: Int?
 
     private static let logger = Logger(subsystem: "ReceiptSaver", category: "Detail")
 
@@ -48,6 +50,10 @@ private struct ReceiptDetailContent: View {
         }
     }
 
+    private var isShowingPages: Binding<Bool> {
+        Binding(get: { openedPage != nil }, set: { if !$0 { openedPage = nil } })
+    }
+
     private func details(_ receipt: Receipt) -> some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
@@ -56,7 +62,7 @@ private struct ReceiptDetailContent: View {
                         onConfirm: { markReviewed(receipt.id) },
                         onEdit: { isEditing = true })
                 }
-                ReceiptPagesView(pageURLs: pageURLs(receipt))
+                ReceiptPagesView(pageURLs: pageURLs(receipt)) { openedPage = $0 }
                     .containerRelativeFrame(.vertical) { length, _ in length * 0.55 }
                 header(receipt)
                 ReturnSection(receiptID: receipt.id)
@@ -88,10 +94,17 @@ private struct ReceiptDetailContent: View {
             ReceiptEditView(receipt: receipt)
         }
         #if os(iOS)
+        .fullScreenCover(isPresented: isShowingPages) {
+            ReceiptPagesFullScreenView(pageURLs: pageURLs(receipt), startPage: openedPage ?? 0)
+        }
         .fullScreenCover(isPresented: $isShowingBarcode) {
             BarcodeFullScreenView(receiptID: receipt.id)
         }
         #else
+        .sheet(isPresented: isShowingPages) {
+            ReceiptPagesFullScreenView(pageURLs: pageURLs(receipt), startPage: openedPage ?? 0)
+                .frame(minWidth: 700, idealWidth: 900, minHeight: 700, idealHeight: 1000)
+        }
         .sheet(isPresented: $isShowingBarcode) {
             BarcodeFullScreenView(receiptID: receipt.id)
                 .frame(minWidth: 480, minHeight: 420)
