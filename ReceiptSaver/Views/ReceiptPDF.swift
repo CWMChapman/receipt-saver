@@ -66,15 +66,24 @@ extension ReceiptPDF {
             fileName: Self.fileName(for: receipt))
     }
 
-    /// e.g. "Target 2026-12-18", or "Receipt" when nothing is known. Slashes, colons and
-    /// backslashes are replaced so it's a valid file name.
+    /// e.g. "Target 2026-12-18", or "Receipt" when nothing is known, as a safe file name.
     @MainActor
     static func fileName(for receipt: Receipt) -> String {
         var parts: [String] = []
         if let name = receipt.merchantName, !name.isEmpty { parts.append(name) }
         if let date = receipt.purchaseDate { parts.append(date.formatted(.iso8601.year().month().day())) }
         if parts.isEmpty { parts.append(String(localized: "Receipt")) }
-        return parts.joined(separator: " ")
-            .components(separatedBy: CharacterSet(charactersIn: "/:\\")).joined(separator: "-")
+        return safeFileName(parts.joined(separator: " ")) ?? String(localized: "Receipt")
+    }
+
+    /// `name` as a single visible path component: slashes, colons, backslashes, line breaks
+    /// and control characters become "-", and leading dots and surrounding spaces are
+    /// dropped (so never "." or ".."). Nil when nothing is left.
+    nonisolated static func safeFileName(_ name: String) -> String? {
+        let unsafe = CharacterSet(charactersIn: "/:\\").union(.controlCharacters).union(.newlines)
+        let cleaned = name.components(separatedBy: unsafe).joined(separator: "-")
+            .trimmingCharacters(in: .whitespaces)
+        let visible = String(cleaned.drop(while: { $0 == "." })).trimmingCharacters(in: .whitespaces)
+        return visible.isEmpty ? nil : visible
     }
 }

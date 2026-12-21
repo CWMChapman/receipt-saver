@@ -196,14 +196,15 @@ public struct ArchiveService: Sendable {
         }
 
         // Files first, so a saved record never points at missing images. An added receipt
-        // takes whatever the archive has; an updated one keeps its local folder unless the
+        // takes whichever of its pages and thumbnail the archive has; an updated one keeps its local folder unless the
         // archive's folder is complete, so a damaged archive can't replace good images.
         let copied = try Self.coordinatedRead(at: source) { source -> Bool in
             guard FileManager.default.fileExists(atPath: source.path) else { return false }
             Self.requestDownloads(in: source)
             let available = Set(try ImageStore.regularFiles(in: source).map(\.lastPathComponent))
             guard planned == .added || record.pageFileNames.allSatisfy(available.contains) else { return false }
-            try images.importFiles(from: source, for: record.id)
+            try images.importFiles(
+                named: record.pageFileNames + [ImageStore.thumbnailName], from: source, for: record.id)
             return true
         }
         let outcome: ImportOutcome
@@ -363,18 +364,27 @@ public struct ArchiveService: Sendable {
             let fields: [String] = [
                 r.id.uuidString,
                 r.purchaseDate.map { $0.formatted(day) } ?? "",
-                r.merchantName ?? "",
+                csvText(r.merchantName ?? ""),
                 r.total.map { "\($0)" } ?? "",
                 r.currencyCode,
                 r.collection.rawValue,
-                r.tagNames.joined(separator: ";"),
+                csvText(r.tagNames.joined(separator: ";")),
                 r.returnByDate.map { $0.formatted(day) } ?? "",
                 r.returnStatus.rawValue,
-                r.notes ?? "",
+                csvText(r.notes ?? ""),
             ]
             lines.append(fields.map(csvField).joined(separator: ","))
         }
         return lines.map { $0 + "\r\n" }.joined()
+    }
+
+    /// Free text for a CSV cell. Text that starts with "=", "+", "-", "@", a tab or a
+    /// return gets a leading "'", so a spreadsheet shows it as text instead of running it
+    /// as a formula (a merchant name read from a receipt could be "=HYPERLINK(...)").
+    static func csvText(_ value: String) -> String {
+        guard let first = value.unicodeScalars.first, "=+-@\t\r".unicodeScalars.contains(first)
+        else { return value }
+        return "'" + value
     }
 
     static func csvField(_ value: String) -> String {

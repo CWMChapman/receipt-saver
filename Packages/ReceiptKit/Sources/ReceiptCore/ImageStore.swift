@@ -84,16 +84,18 @@ public struct ImageStore: Sendable {
         try FileManager.default.removeItem(at: dir)
     }
 
-    /// Replaces the receipt's folder with byte-for-byte copies of the regular files directly
-    /// inside `source` (no re-encoding). The copies are staged in a hidden sibling folder and
+    /// Replaces the receipt's folder with byte-for-byte copies of those of `names` that are
+    /// regular files directly inside `source` (no re-encoding). Other files in `source` are
+    /// left behind, as are names that aren't plain file names. The copies are staged in a hidden sibling folder and
     /// swapped in at the end, so a failure leaves the old folder (or none) untouched.
-    public func importFiles(from source: URL, for id: UUID) throws {
+    public func importFiles(named names: [String], from source: URL, for id: UUID) throws {
+        let wanted = Set(names.filter(Self.isPlainFileName))
         let fm = FileManager.default
         try fm.createDirectory(at: root, withIntermediateDirectories: true)
         let staging = root.appendingPathComponent(".import-\(UUID().uuidString)", isDirectory: true)
         try fm.createDirectory(at: staging, withIntermediateDirectories: false)
         do {
-            for file in try Self.regularFiles(in: source) {
+            for file in try Self.regularFiles(in: source) where wanted.contains(file.lastPathComponent) {
                 try fm.copyItem(at: file, to: staging.appendingPathComponent(file.lastPathComponent))
             }
             let dest = folder(for: id)

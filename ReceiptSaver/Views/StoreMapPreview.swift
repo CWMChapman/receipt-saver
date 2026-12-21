@@ -101,7 +101,7 @@ struct StoreMapPreview: View {
             didFail = false
         } catch {
             guard !Task.isCancelled else { return }
-            Self.logger.error("Map snapshot failed: \(error, privacy: .public)")
+            Self.logger.error("Map snapshot failed: \(error, privacy: .private)")
             if snapshot == nil { didFail = true }
         }
     }

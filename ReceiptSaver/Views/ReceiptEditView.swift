@@ -147,7 +147,7 @@ struct ReceiptEditView: View {
             // Saving confirms the details, even if nothing changed.
             try await store.markReviewed(receiptID)
         } catch {
-            Self.logger.error("Saving edits failed: \(error, privacy: .public)")
+            Self.logger.error("Saving edits failed: \(error, privacy: .private)")
             errorMessage = String(localized: "Your changes couldn't be saved.")
             return
         }
@@ -202,7 +202,7 @@ struct ReceiptEditView: View {
             // MapKit answered: no such place. That's definitive, unlike a network failure.
             return .notFound
         } catch {
-            Self.logger.error("Geocoding the edited address failed: \(error, privacy: .public)")
+            Self.logger.error("Geocoding the edited address failed: \(error, privacy: .private)")
             return .failed
         }
     }

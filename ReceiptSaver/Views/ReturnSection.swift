@@ -157,7 +157,7 @@ struct ReturnSection: View {
             } catch ReceiptStoreError.notFound {
                 return // Deleted meanwhile.
             } catch {
-                Self.logger.error("setReturnStatus failed: \(error, privacy: .public)")
+                Self.logger.error("setReturnStatus failed: \(error, privacy: .private)")
                 app.lastError = String(localized: "The return status couldn't be saved.")
                 return
             }
@@ -178,7 +178,7 @@ struct ReturnSection: View {
                 app.lastError = String(localized: "Add the store name to set a return window.")
                 return
             } catch {
-                Self.logger.error("setReturnWindow failed: \(error, privacy: .public)")
+                Self.logger.error("setReturnWindow failed: \(error, privacy: .private)")
                 app.lastError = String(localized: "The return window couldn't be saved.")
                 return
             }

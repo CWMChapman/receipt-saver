@@ -400,6 +400,43 @@ private let sampleTags = [
         }
     }
 
+    // Free text that a spreadsheet would run as a formula is written as text; amounts are not touched.
+    @Test func csvNeutralisesFormulas() async throws {
+        #expect(ArchiveService.csvText("=HYPERLINK(\"http://x\")") == "'=HYPERLINK(\"http://x\")")
+        #expect(ArchiveService.csvText("+1") == "'+1")
+        #expect(ArchiveService.csvText("-1") == "'-1")
+        #expect(ArchiveService.csvText("@SUM(A1)") == "'@SUM(A1)")
+        #expect(ArchiveService.csvText("\t=1") == "'\t=1")
+        #expect(ArchiveService.csvText("Target") == "Target")
+        #expect(ArchiveService.csvText("A=B") == "A=B")
+        #expect(ArchiveService.csvText("") == "")
+
+        try await withSides { a, _, exports in
+            let id = try await a.store.createReceipt(pages: [makePage()], collection: .personal)
+            _ = try await a.store.applyExtracted(ExtractedFieldValues(
+                merchantName: "=1+1", purchaseDate: day(2026, 12, 3),
+                total: Decimal(string: "-5.00")), to: id)
+            let folder = try await a.service.export(to: exports, tags: [])
+            let csv = try String(contentsOf: folder.appendingPathComponent("receipts.csv"), encoding: .utf8)
+            let row = csv.components(separatedBy: "\r\n")[1]
+            #expect(row.hasPrefix("\(id.uuidString),2026-12-03,'=1+1,-5,"))
+        }
+    }
+
+    // Only the pages the record names, and the thumbnail, are taken from an archive's folder.
+    @Test func importLeavesUnnamedFilesBehind() async throws {
+        try await withSides { a, b, exports in
+            let id = try await a.store.createReceipt(pages: [makePage()], collection: .personal)
+            let folder = try await a.service.export(to: exports, tags: [])
+            let extra = folder.appendingPathComponent("images/\(id.uuidString)/extra.bin")
+            try Data([1, 2, 3]).write(to: extra)
+
+            let summary = try await b.service.importArchive(at: folder)
+            #expect(summary.added == 1)
+            #expect(try imageFiles(b.images, id).keys.sorted() == ["page-0.heic", "thumbnail.heic"])
+        }
+    }
+
     // F1: processedAt survives a round trip; an archive without it reads as nil.
     @Test func processedAtRoundTrips() async throws {
         try await withSides { a, b, exports in

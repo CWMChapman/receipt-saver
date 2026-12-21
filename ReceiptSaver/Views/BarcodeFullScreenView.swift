@@ -156,7 +156,7 @@ struct BarcodeFullScreenView: View {
             } catch ReceiptStoreError.notFound {
                 return // Deleted meanwhile; the view is closing.
             } catch {
-                Self.logger.error("setPreferredBarcode failed: \(error, privacy: .public)")
+                Self.logger.error("setPreferredBarcode failed: \(error, privacy: .private)")
                 errorMessage = String(localized: "The barcode choice couldn't be saved.")
             }
         }

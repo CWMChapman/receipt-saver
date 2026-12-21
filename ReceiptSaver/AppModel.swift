@@ -89,7 +89,7 @@ final class AppModel {
             let images = try ImageStore.appDefault()
             return AppModel(modelContainer: container, imageStore: images)
         } catch {
-            logger.error("Persistent storage unavailable: \(error, privacy: .public)")
+            logger.error("Persistent storage unavailable: \(error, privacy: .private)")
             let images = ImageStore(root: FileManager.default.temporaryDirectory
                 .appendingPathComponent("Receipts-\(UUID().uuidString)", isDirectory: true))
             let container: ModelContainer
@@ -116,7 +116,7 @@ final class AppModel {
         do {
             id = try await store.createReceipt(pages: pages, collection: Self.defaultCollection())
         } catch {
-            Self.logger.error("createReceipt failed: \(error, privacy: .public)")
+            Self.logger.error("createReceipt failed: \(error, privacy: .private)")
             lastError = String(localized: "The receipt couldn't be saved.")
             return nil
         }
@@ -161,7 +161,7 @@ final class AppModel {
         do {
             ids = try await store.unprocessedReceiptIDs()
         } catch {
-            Self.logger.error("unprocessedReceiptIDs failed: \(error, privacy: .public)")
+            Self.logger.error("unprocessedReceiptIDs failed: \(error, privacy: .private)")
             return
         }
         for id in ids where sweptIDs.insert(id).inserted {
@@ -190,7 +190,7 @@ final class AppModel {
         do {
             try await store.delete(id)
         } catch {
-            Self.logger.error("delete failed: \(error, privacy: .public)")
+            Self.logger.error("delete failed: \(error, privacy: .private)")
             lastError = String(localized: "The receipt couldn't be deleted.")
             return false
         }
@@ -281,7 +281,7 @@ final class AppModel {
             do {
                 record = try await store.snapshot(id)
             } catch {
-                Self.logger.error("snapshot failed: \(error, privacy: .public)")
+                Self.logger.error("snapshot failed: \(error, privacy: .private)")
                 return
             }
             let scheduler = Self.makeScheduler()
@@ -314,7 +314,7 @@ final class AppModel {
         do {
             ids = try await store.receiptIDs(forMerchantKey: key)
         } catch {
-            Self.logger.error("receiptIDs(forMerchantKey:) failed: \(error, privacy: .public)")
+            Self.logger.error("receiptIDs(forMerchantKey:) failed: \(error, privacy: .private)")
             return
         }
         for id in ids {
@@ -344,7 +344,7 @@ final class AppModel {
         do {
             states = try await store.returnStates()
         } catch {
-            Self.logger.error("returnStates failed: \(error, privacy: .public)")
+            Self.logger.error("returnStates failed: \(error, privacy: .private)")
             return
         }
         let selection = ReminderSelection.select(
@@ -414,7 +414,7 @@ final class AppModel {
         do {
             _ = try await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound])
         } catch {
-            Self.logger.error("Notification authorization failed: \(error, privacy: .public)")
+            Self.logger.error("Notification authorization failed: \(error, privacy: .private)")
         }
     }
 }

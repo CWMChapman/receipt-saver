@@ -199,7 +199,7 @@ private struct ReceiptDetailContent: View {
             do {
                 try await store.markReviewed(id)
             } catch {
-                Self.logger.error("markReviewed failed: \(error, privacy: .public)")
+                Self.logger.error("markReviewed failed: \(error, privacy: .private)")
                 app.lastError = String(localized: "The receipt couldn't be updated.")
             }
         }
@@ -211,7 +211,7 @@ private struct ReceiptDetailContent: View {
             do {
                 try await store.setTags(names, on: id)
             } catch {
-                Self.logger.error("setTags failed: \(error, privacy: .public)")
+                Self.logger.error("setTags failed: \(error, privacy: .private)")
                 app.lastError = String(localized: "The tags couldn't be saved.")
             }
         }
@@ -306,7 +306,7 @@ private struct NotesEditor: View {
             } catch ReceiptStoreError.notFound {
                 // Deleted while the note was pending; nothing to save.
             } catch {
-                Self.logger.error("Saving notes failed: \(error, privacy: .public)")
+                Self.logger.error("Saving notes failed: \(error, privacy: .private)")
                 app.lastError = String(localized: "The note couldn't be saved.")
             }
         }
