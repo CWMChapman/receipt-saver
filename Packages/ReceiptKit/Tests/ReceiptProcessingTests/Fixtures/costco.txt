@@ -1,0 +1,12 @@
+COSTCO WHOLESALE
+Warehouse #482
+1000 Lakeshore Drive
+Seattle, WA 98101
+12/18/26 11:05
+KIRKLAND PAPER TOWELS    21.99
+ROTISSERIE CHICKEN        4.99
+SUBTOTAL                 26.98
+TAX                       2.31
+**** TOTAL              $29.29
+TOTAL ITEMS 2
+AMOUNT TENDERED          29.29

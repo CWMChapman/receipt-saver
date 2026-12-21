@@ -1,0 +1,16 @@
+TARGET
+Target Store T-1234
+2200 Nicollet Mall
+Minneapolis, MN 55402
+(612) 555-0142
+12/18/2026 14:32
+Cashier: Dana
+
+EQUATE ALLERGY RELIEF     12.49
+PAPER TOWELS 6PK          11.99
+COTTON TOWEL SET          14.52
+SUBTOTAL                  39.00
+TOTAL SAVINGS              5.00
+TAX                        3.18
+TOTAL                     42.18
+VISA ****1234             42.18
