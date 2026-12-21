@@ -55,7 +55,8 @@ final class AppModel {
     // The processing queue: one receipt at a time, first in first out.
     @ObservationIgnored private var processingQueue: [UUID] = []
     /// Queued or being processed right now; enqueuing one of these again does nothing.
-    @ObservationIgnored private var processingIDs: Set<UUID> = []
+    /// Observed, so views can show that a receipt is still being read.
+    private var processingIDs: Set<UUID> = []
     @ObservationIgnored private var processingWorker: Task<Void, Never>?
     /// Receipts the unfinished-processing sweep has already queued since launch.
     @ObservationIgnored private var sweptIDs: Set<UUID> = []
@@ -130,6 +131,11 @@ final class AppModel {
     }
 
     // MARK: - Processing
+
+    /// Whether the receipt is queued or being processed right now.
+    func isProcessing(_ id: UUID) -> Bool {
+        processingIDs.contains(id)
+    }
 
     /// Queues the receipt for processing (text, fields, barcodes, location), after which its
     /// reminders are rescheduled. Receipts are processed one at a time, in order. Does

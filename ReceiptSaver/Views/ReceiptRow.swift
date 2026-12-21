@@ -7,6 +7,8 @@ struct ReceiptRow: View {
     let receipt: Receipt
     let thumbnailURL: URL
     var now: Date = .now
+    /// Being read for the first time: shows "Reading…" with a spinner instead of empty fields.
+    var isReading = false
 
     @ScaledMetric(relativeTo: .body) private var thumbnailWidth: CGFloat = 44
     @ScaledMetric(relativeTo: .body) private var thumbnailHeight: CGFloat = 58
@@ -42,7 +44,15 @@ struct ReceiptRow: View {
                             .padding(.vertical, 2)
                             .background(.orange.opacity(0.2), in: .capsule)
                     }
-                    if receipt.needsReview {
+                    if isReading {
+                        HStack(spacing: 4) {
+                            ProgressView()
+                                .controlSize(.mini)
+                            Text("Reading…")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    } else if receipt.needsReview {
                         HStack(spacing: 3) {
                             Image(systemName: "circle.fill")
                                 .font(.system(size: reviewDotSize))

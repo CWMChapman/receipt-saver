@@ -50,6 +50,12 @@ private struct ReceiptDetailContent: View {
         }
     }
 
+    /// A new receipt still being read for the first time: its fields aren't filled in yet,
+    /// so a spinner shows in their place. A receipt being read again keeps showing its values.
+    private func isReading(_ receipt: Receipt) -> Bool {
+        receipt.processedAt == nil && app.isProcessing(receipt.id)
+    }
+
     private var isShowingPages: Binding<Bool> {
         Binding(get: { openedPage != nil }, set: { if !$0 { openedPage = nil } })
     }
@@ -57,31 +63,35 @@ private struct ReceiptDetailContent: View {
     private func details(_ receipt: Receipt) -> some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
-                if receipt.needsReview {
+                if isReading(receipt) {
+                    ReadingReceiptCard()
+                } else if receipt.needsReview {
                     CheckDetailsBanner(
                         onConfirm: { markReviewed(receipt.id) },
                         onEdit: { isEditing = true })
                 }
                 ReceiptPagesView(pageURLs: pageURLs(receipt)) { openedPage = $0 }
                     .containerRelativeFrame(.vertical) { length, _ in length * 0.55 }
-                header(receipt)
-                ReturnSection(receiptID: receipt.id)
-                if !receipt.barcodes.isEmpty {
-                    Button {
-                        isShowingBarcode = true
-                    } label: {
-                        Label("Show Barcode", systemImage: "barcode")
-                            .frame(maxWidth: .infinity)
+                if !isReading(receipt) {
+                    header(receipt)
+                    ReturnSection(receiptID: receipt.id)
+                    if !receipt.barcodes.isEmpty {
+                        Button {
+                            isShowingBarcode = true
+                        } label: {
+                            Label("Show Barcode", systemImage: "barcode")
+                                .frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .controlSize(.large)
+                        .accessibilityHint("Shows the barcode large for the cashier to scan")
                     }
-                    .buttonStyle(.borderedProminent)
-                    .controlSize(.large)
-                    .accessibilityHint("Shows the barcode large for the cashier to scan")
+                    if let latitude = receipt.latitude, let longitude = receipt.longitude {
+                        StoreMapPreview(latitude: latitude, longitude: longitude, merchantName: receipt.merchantName)
+                    }
+                    TagChipsView(tagNames: receipt.tagNames) { setTags($0, on: receipt.id) }
+                    NotesEditor(receiptID: receipt.id, savedNotes: receipt.notes)
                 }
-                if let latitude = receipt.latitude, let longitude = receipt.longitude {
-                    StoreMapPreview(latitude: latitude, longitude: longitude, merchantName: receipt.merchantName)
-                }
-                TagChipsView(tagNames: receipt.tagNames) { setTags($0, on: receipt.id) }
-                NotesEditor(receiptID: receipt.id, savedNotes: receipt.notes)
             }
             .padding()
         }
@@ -232,6 +242,26 @@ private struct ReceiptDetailContent: View {
 }
 
 /// Shown while the extracted fields are unconfirmed suggestions.
+/// Shown instead of the receipt's fields while it is read for the first time.
+private struct ReadingReceiptCard: View {
+    var body: some View {
+        HStack(spacing: 12) {
+            ProgressView()
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Reading receipt…")
+                    .font(.headline)
+                Text("The store, date and total will appear here.")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding()
+        .background(.quaternary.opacity(0.5), in: .rect(cornerRadius: 12))
+        .accessibilityElement(children: .combine)
+    }
+}
+
 private struct CheckDetailsBanner: View {
     let onConfirm: () -> Void
     let onEdit: () -> Void

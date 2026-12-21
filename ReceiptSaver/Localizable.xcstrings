@@ -107,6 +107,9 @@
     "Close Barcode" : {
 
     },
+    "Close Receipt" : {
+
+    },
     "Couldn't import: %lld. Check that the folder is fully downloaded, then import it again." : {
 
     },
@@ -324,6 +327,9 @@
 
     },
     "Opens Receipt Saver and starts scanning a receipt." : {
+
+    },
+    "Opens the receipt full screen" : {
 
     },
     "Page %lld of %lld" : {

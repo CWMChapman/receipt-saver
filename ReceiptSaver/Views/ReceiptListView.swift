@@ -65,6 +65,9 @@ struct ReceiptSections {
 struct ReceiptListView: View {
     @Environment(AppModel.self) private var app
     @Environment(WindowState.self) private var window
+    #if os(iOS)
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    #endif
     @Query(sort: \Receipt.createdAt, order: .reverse) private var receipts: [Receipt]
 
     var body: some View {
@@ -98,13 +101,18 @@ struct ReceiptListView: View {
         .searchable(text: $window.filter.text, prompt: Text("Search store, item, amount"))
         .navigationTitle(SidebarItem(filter: window.filter).title)
         .toolbar {
-            ToolbarItem(placement: .primaryAction) {
-                Button {
-                    window.scanReceipt()
-                } label: {
-                    Label("Scan Receipt", systemImage: "doc.viewfinder")
-                }
+            #if os(iOS)
+            if horizontalSizeClass == .compact {
+                // iPhone: search on the left of the bottom bar, Scan on the right within thumb reach.
+                DefaultToolbarItem(kind: .search, placement: .bottomBar)
+                ToolbarSpacer(.flexible, placement: .bottomBar)
+                ToolbarItem(placement: .bottomBar) { scanButton }
+            } else {
+                ToolbarItem(placement: .primaryAction) { scanButton }
             }
+            #else
+            ToolbarItem(placement: .primaryAction) { scanButton }
+            #endif
             ToolbarItem(placement: .secondaryAction) {
                 Button {
                     window.importReceipts()
@@ -115,9 +123,18 @@ struct ReceiptListView: View {
         }
     }
 
+    private var scanButton: some View {
+        Button {
+            window.scanReceipt()
+        } label: {
+            Label("Scan Receipt", systemImage: "doc.viewfinder")
+        }
+    }
+
     private func rows(_ receipts: [Receipt]) -> some View {
         ForEach(receipts, id: \.id) { receipt in
-            ReceiptRow(receipt: receipt, thumbnailURL: app.imageStore.thumbnailURL(for: receipt.id))
+            ReceiptRow(receipt: receipt, thumbnailURL: app.imageStore.thumbnailURL(for: receipt.id),
+                       isReading: receipt.processedAt == nil && app.isProcessing(receipt.id))
                 .tag(receipt.id)
                 // Drag a receipt out (iPad, Mac) as its PDF; written only when dropped.
                 .draggable(ReceiptPDF(receipt: receipt, imageStore: app.imageStore))

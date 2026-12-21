@@ -138,7 +138,7 @@ private struct ZoomablePage: View {
                     .onTapGesture(count: 2) { location in toggleZoom(at: location) }
                     .onTapGesture { onTap?() }
                     .accessibilityAddTraits(onTap == nil ? [] : .isButton)
-                    .accessibilityHint(onTap == nil ? Text("") : Text("Opens the receipt full screen"))
+                    .accessibilityHint(onTap == nil ? Text(verbatim: "") : Text("Opens the receipt full screen"))
                     .accessibilityZoomAction { action in
                         switch action.direction {
                         case .zoomIn: zoom = min(Self.maxZoom, zoom * 1.5)
