@@ -6,17 +6,23 @@ import ReceiptCore
 @testable import ReceiptProcessing
 
 // Real receipts in Fixtures/Receipts, each with the values a person would enter
-// (expected.json). Two checks:
+// (expected.json). Real receipts carry personal details (card digits, where and when
+// someone shopped), so the folder is git-ignored and stays on the developer's machine;
+// without it both tests are skipped. Two checks:
 //
-// - `fallbackMatchesBaseline` (always runs): text recognition plus `HeuristicExtractor`,
-//   which are deterministic. Every field must match except those in `knownMisses`, and a
-//   known miss that starts matching fails too, so the list only ever shrinks.
+// - `fallbackMatchesBaseline`: text recognition plus `HeuristicExtractor`, which are
+//   deterministic. Every field must match except a receipt's `knownMisses`, and a known
+//   miss that starts matching fails too, so the lists only ever shrink.
 // - `modelScorecard` (opt-in: RECEIPT_EVAL=1): the full chain the app uses, on-device model
 //   first. The model varies between runs, so each receipt is read RECEIPT_EVAL_RUNS times
 //   (default 3) and the scorecard prints how often each field came out right. It never fails.
 //
-// To add a receipt: put the PDF in Fixtures/Receipts, add its values to expected.json,
-// run the tests, and add any fields it gets wrong to `knownMisses`.
+// To add a receipt: put the PDF in Fixtures/Receipts and add an entry to expected.json:
+//
+//   [{ "file": "store-2026-01-15.pdf", "merchant": "Store", "address": "Street 1, 1000 City",
+//      "date": "2026-01-15", "total": "123.45", "currency": "DKK", "knownMisses": ["address"] }]
+//
+// then run the tests and list any fields the fallback gets wrong in its `knownMisses`.
 
 /// One receipt's correct values. `total` is a decimal string ("920.00"); `date` is yyyy-MM-dd.
 private struct ExpectedReceipt: Decodable, Sendable, CustomTestStringConvertible {
@@ -26,6 +32,9 @@ private struct ExpectedReceipt: Decodable, Sendable, CustomTestStringConvertible
     let date: String
     let total: String
     let currency: String
+    /// Fields the fallback currently gets wrong, by `Field` name. Remove one when a fix makes
+    /// it pass; never add one to hide a regression.
+    let knownMisses: [String]?
 
     var testDescription: String { file }
 }
@@ -34,27 +43,19 @@ private enum Field: String, CaseIterable {
     case merchant, address, date, total, currency
 }
 
-/// Fields the fallback currently gets wrong, as "file.field". Remove an entry when a fix
-/// makes it pass; never add one to hide a regression.
-private let knownMisses: Set<String> = [
-    // The bird in the logo reads as a letter ("PJYSK"); remembered renames cover it in the app.
-    "receipt-1.pdf.merchant",
-    // The first line under the logo is the slogan's first word ("Super").
-    "receipt-2.pdf.merchant",
-    // The address detector drops the postcode.
-    "receipt-3.pdf.address",
-    "receipt-4.pdf.address",
-]
-
 private enum Corpus {
     static let directory = Bundle.module.resourceURL!
         .appendingPathComponent("Fixtures/Receipts", isDirectory: true)
 
+    static let expectedURL = directory.appendingPathComponent("expected.json")
+
+    /// Whether this machine has the (git-ignored) receipts.
+    static var isAvailable: Bool { FileManager.default.fileExists(atPath: expectedURL.path) }
+
+    /// Empty without the receipts; a malformed expected.json fails the tests rather than skipping them.
     static let receipts: [ExpectedReceipt] = {
-        let url = directory.appendingPathComponent("expected.json")
-        // A missing or malformed file must fail the tests, not skip them.
-        let data = try! Data(contentsOf: url)
-        return try! JSONDecoder().decode([ExpectedReceipt].self, from: data)
+        guard isAvailable else { return [] }
+        return try! JSONDecoder().decode([ExpectedReceipt].self, from: Data(contentsOf: expectedURL))
     }()
 
     /// The page images the app would make on import: each PDF page at 2×, at most 4000 px
@@ -120,16 +121,18 @@ private enum Corpus {
 }
 
 @Suite struct ReceiptCorpusTests {
-    @Test(arguments: Corpus.receipts)
+    @Test(.enabled(if: Corpus.isAvailable, "no receipts in Fixtures/Receipts (kept local, see ReceiptCorpusTests.swift)"),
+          arguments: Corpus.receipts)
     fileprivate func fallbackMatchesBaseline(_ receipt: ExpectedReceipt) async throws {
         let values = try await HeuristicExtractor().extract(from: Corpus.text(of: receipt))
         for field in Field.allCases {
             let id = "\(receipt.file).\(field.rawValue)"
             let ok = Corpus.matches(field, values, receipt)
-            if !ok, !knownMisses.contains(id) {
+            let known = receipt.knownMisses?.contains(field.rawValue) ?? false
+            if !ok, !known {
                 Issue.record("\(id): got \(Corpus.describe(field, values)), expected \(expected(field, receipt))")
-            } else if ok, knownMisses.contains(id) {
-                Issue.record("\(id) now passes: remove it from knownMisses")
+            } else if ok, known {
+                Issue.record("\(id) now passes: remove it from the receipt's knownMisses")
             }
         }
     }
@@ -145,7 +148,8 @@ private enum Corpus {
     }
 
     @Test(.enabled(if: ProcessInfo.processInfo.environment["RECEIPT_EVAL"] != nil,
-                   "set RECEIPT_EVAL=1 to run the on-device model scorecard"))
+                   "set RECEIPT_EVAL=1 to run the on-device model scorecard"),
+          .enabled(if: Corpus.isAvailable, "no receipts in Fixtures/Receipts"))
     func modelScorecard() async throws {
         try #require(SystemLanguageModel.default.isAvailable, "The on-device model isn't available")
         let runs = Int(ProcessInfo.processInfo.environment["RECEIPT_EVAL_RUNS"] ?? "") ?? 3

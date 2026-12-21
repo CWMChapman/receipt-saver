@@ -12,3 +12,6 @@ build/
 .swiftpm/
 Packages/*/.build/
 Packages/*/.swiftpm/
+
+# Real receipts for the receipt tests: personal data, kept on the developer's machine only.
+Packages/ReceiptKit/Tests/ReceiptProcessingTests/Fixtures/Receipts/
