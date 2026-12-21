@@ -32,8 +32,10 @@
 1. **Find Receipt run with an empty or all-spaces phrase** opens the full list with an empty search field; it never opens an arbitrary receipt. *(Task 3 test `findEmptyTextShowsList`.)*
 2. **A receipt that no longer exists** (stale Spotlight hit, an old saved shortcut) resolves to nothing and never crashes; the app shows "Receipt Not Found". *(Task 3 test `recordsForIDsSkipsMissing`.)*
 3. **A bulk write** (renaming a tag on many receipts) announces every affected receipt, so none keeps its old tag in Spotlight. *(Task 2 test `renameTagEmitsEveryAffectedID`.)*
-4. **A write that changes nothing** (renaming a tag no receipt has) announces nothing, so idle operations don't churn the index. *(Task 2 test `noChangeNoEvent`.)*
+4. **A write that changes nothing** (renaming a tag no receipt has) announces nothing, so idle operations don't churn the index. SwiftData counts assigning an equal value as a change, so writers must compare first. *(Task 2 tests `noChangeNoEvent`, `sameReturnWindowEmitsNothing`, `recomputeEmitsOnlyChangedReceipts`.)*
 5. **A receipt with no store, date or total** (a blank or unread scan) still gets a title and an empty subtitle, and is indexed. *(Task 3 test `summaryForBlankReceipt`.)*
+6. **A receipt deleted while a full pass is running** does not come back in Spotlight. All index work runs through one serial queue. *(Task 6, code review and Step 4.)*
+7. **A spoken phrase with filler words** ("the Target receipt") finds the Target receipt. *(Task 3 test `findDropsFillerWords`.)*
 
 ---
 
@@ -59,7 +61,7 @@
 
 ### Task 1: Control Center button, and prove it signs
 
-This goes first because it is the only part that can fail for a reason outside the code (free-account signing). If Step 6 fails on signing, stop and report to the user; do not work around it.
+This goes first because it is the only part that can fail for a reason outside the code (free-account signing). If Step 6 or Step 8 fails on signing, stop and report to the user; do not work around it. A build alone doesn't prove it: only installing on a real iPhone does, so Step 8 comes before Task 2.
 
 **Files:**
 - Move: `ReceiptSaver/Intents/ScanReceiptIntent.swift` → `Shared/ScanReceiptIntent.swift`
@@ -76,6 +78,10 @@ This goes first because it is the only part that can fail for a reason outside t
 - [ ] **Step 5:** Run both `xcodebuild` verification commands. Expected: `** BUILD SUCCEEDED **`, and the built app contains `PlugIns/ReceiptSaverControls.appex` (iOS) and `Contents/PlugIns/ReceiptSaverControls.appex` (macOS).
 - [ ] **Step 6: Signing check.** Run `xcodebuild -scheme ReceiptSaver -destination 'generic/platform=iOS' -allowProvisioningUpdates build`. Expected: `** BUILD SUCCEEDED **`. A provisioning or signing error naming the extension means the free account won't sign it: stop and report the exact error.
 - [ ] **Step 7:** Commit: "Control Center: Scan Receipt control in a widget extension".
+- [ ] **Step 8: Device check (the user).** Stop and ask the user to do these, and wait for the result before Task 2:
+  - Run the app on the iPhone from Xcode. It installs with the extension.
+  - Add "Scan Receipt" to Control Center and tap it with the app closed, then with it open. The scanner appears both times.
+  - On the Mac, add the control and click it with a window open, then with the app running but no window open. The importer appears both times. Nothing in the app opens a window for a pending request today, so if the no-window case fails, fix it here (open the main window when a request arrives and no window exists) and commit separately. The same path serves Open Receipt and Find Receipt.
 
 ### Task 2: The store announces changes
 
@@ -96,9 +102,11 @@ This goes first because it is the only part that can fail for a reason outside t
   - `renameTagEmitsEveryAffectedID`: three receipts, two tagged `"HSA"`; `renameTag("HSA", to: "Health")` → one `.changed` event whose set is exactly those two ids.
   - `noChangeNoEvent`: after one create (consume its event), `renameTag("Nope", to: "Other")`, then `setTags(["A"], on: id)` → the next event is `.changed([id])` from `setTags`, with nothing before it.
   - `importRecordEmitsChanged`: `importRecord` of a record with a fresh id → `.changed([thatID])`.
+  - `sameReturnWindowEmitsNothing`: a "Target" receipt with a purchase date; `setReturnWindow(days: 30, ...)` (consume its event), the same call again, then `setTags(["A"], on: id)` → the next event is the `setTags` one, and the receipt's `modifiedAt` did not move on the repeated call.
+  - `recomputeEmitsOnlyChangedReceipts`: two receipts from stores with policies, one already holding the right return-by and one not (import it verbatim without one); `recomputeReturnByForAll()` → one `.changed` event holding only the second id.
   - `policyOnlySaveEmitsNothing`: `importPolicy` of a new policy, then `setTags(["A"], on: id)` → next event is the `setTags` one.
 - [ ] **Step 2:** Run `swift test --package-path Packages/ReceiptKit --filter ReceiptChangeTests`. Expected: FAIL to compile (`changes` missing).
-- [ ] **Step 3:** Implement. In the private `save()`, before `modelContext.save()`, collect the ids of inserted and changed `Receipt` models (as `changed`) and of deleted `Receipt` models (as `deleted`) from the context's pending changes; after a successful save, yield `.changed` then `.deleted`, each only if non-empty. A failed save rolls back and yields nothing. No other method changes.
+- [ ] **Step 3:** Implement. In the private `save()`, before `modelContext.save()`, collect the ids of inserted and changed `Receipt` models (as `changed`) and of deleted `Receipt` models (as `deleted`) from the context's pending changes; after a successful save, yield `.changed` then `.deleted`, each only if non-empty. A failed save rolls back and yields nothing. Also change the private `apply(days:to:)`: it assigns `returnByDate` and `returnStatus` only when the new value differs, and returns whether anything did (SwiftData reports a same-value assignment as a change). `setReturnWindow` then stops bumping `modifiedAt` on receipts it didn't alter, which matches its siblings. In `recomputeReturnBy`, clear `returnByDate` only when it isn't already nil. No other method changes.
 - [ ] **Step 4:** Run the same command, then the whole package suite. Expected: PASS, including every existing test.
 - [ ] **Step 5:** Commit: "ReceiptStore: announce changed and deleted receipts".
 
@@ -125,6 +133,8 @@ This goes first because it is the only part that can fail for a reason outside t
 
 Ordering everywhere: newest first by `purchaseDate ?? createdAt`. `search` matches with `ReceiptSearch.Matcher(filter: ReceiptFilter(text: text), now: .now)` over every receipt in both collections. Text that is empty after trimming whitespace matches nothing.
 
+`find` tries the trimmed text first. Its filler words (whole words, ignoring case: "a", "an", "the", "my", "from", "for", "receipt", "receipts") count only on receipts that have them in the store name, tags or notes, never in the recognized text, since many receipts print "keep this receipt". If that leaves nothing, it drops the filler words and tries once more. If the shortened text is empty or unchanged, there is no second try. If the second try matches, the result is `.open`, or `.list` with the shortened text, so the search field shows exactly what produced the list. If it matches nothing either, the result is `.list` with the original trimmed text. `search` itself never drops words. The list is English only, like the app's phrases.
+
 - [ ] **Step 1: Write the failing tests.** Seed receipts with `createReceipt` then `applyUserEdits`.
   - `searchMatchesLikeTheApp`: receipts "Target" ($42.10) and "Costco" ($12.00); `search(text: "target", limit: 10)` returns only Target; `search(text: "42.10", limit: 10)` returns only Target.
   - `searchNewestFirstAndLimited`: three "Target" receipts dated 2026-01-01, 2026-03-01, 2026-02-01; `search(text: "Target", limit: 2)` returns March then February.
@@ -134,6 +144,9 @@ Ordering everywhere: newest first by `purchaseDate ?? createdAt`. `search` match
   - `findSingleMatchOpens`: one "Costco" receipt among others → `find(text: " costco ")` is `.open(costcoID)`.
   - `findSeveralShowsList`: two "Target" receipts → `find(text: "Target")` is `.list("Target")`.
   - `findNoneShowsList`: `find(text: "Nowhere")` is `.list("Nowhere")`.
+  - `findDropsFillerWords`: one "Costco" and two "Target" receipts, none with recognized text → `find(text: "my Costco receipt")` is `.open(costcoID)`; `find(text: "the Target receipt")` is `.list("Target")`.
+  - `findKeepsFillerWordsThatMatch`: one receipt named "The Home Depot" and one named "Home Depot" → `find(text: "The Home Depot")` opens the first.
+  - `findOnlyFillerWordsShowsList`: a "Target" receipt without recognized text → `find(text: "my receipt")` is `.list("my receipt")`.
   - `findEmptyTextShowsList`: `find(text: "  ")` is `.list("")`.
   - `summarySubtitle`: record with purchase date 2026-12-03 and total 42.10 USD, `Locale(identifier: "en_US")`, UTC → `"Dec 3, 2026 · $42.10"`. With no total → `"Dec 3, 2026"`.
   - `summaryForBlankReceipt`: a freshly created, unread receipt → `subtitle` is `""`, `searchableText` is `""`, `keywords` is `["receipt"]`.
@@ -176,7 +189,7 @@ Ordering everywhere: newest first by `purchaseDate ?? createdAt`. `search` match
 - Produces: `AppModel.requestedSearch: String?` (a one-shot request, documented beside `requestedSelection`); `struct FindReceiptIntent: AppIntent` with `@Parameter(title: "Search") var searchText: String`.
 
 - [ ] **Step 1:** Add `requestedSearch` to `AppModel`. In `WindowState.consumeRequests(from:)`, consume it: clear it on the app, set `sidebarSelection = .all`, `selection = nil`, `filter.text` to the text. In `RootSplitView`, add `.onChange(of: app.requestedSearch) { consumeRequests() }`.
-- [ ] **Step 2:** Write `FindReceiptIntent`: title "Find Receipt", description "Finds a receipt by store, item, tag or amount and opens it in Receipt Saver.", foreground mode, parameter prompt "Which receipt?". `perform()` on the main actor calls `AppModel.shared.store.find(text: searchText)`; `.open(id)` sets `requestedSelection`, `.list(text)` sets `requestedSearch`. If `find` throws, log it and set `requestedSearch` to the trimmed text.
+- [ ] **Step 2:** Write `FindReceiptIntent`: title "Find Receipt", description "Finds a receipt by store, item, tag or amount and opens it in Receipt Saver.", foreground mode, parameter prompt "Which receipt?". `perform()` on the main actor calls `AppModel.shared.store.find(text: searchText)`; `.open(id)` sets `requestedSelection`, `.list(text)` sets `requestedSearch`. If `find` throws, log it and set `requestedSearch` to the trimmed text. The filler-word retry lives in `find`; the intent adds no matching of its own.
 - [ ] **Step 3:** Add an `AppShortcut` for it in `ReceiptShortcuts`: phrases "Find a receipt in \(.applicationName)", "Find receipt in \(.applicationName)", "Search \(.applicationName)"; short title "Find Receipt"; symbol `magnifyingglass`. Update `AppShortcuts.xcstrings`.
 - [ ] **Step 4:** Sync `Localizable.xcstrings` from both platforms. Run both `xcodebuild` verification commands. Expected: `** BUILD SUCCEEDED **`, no new warnings.
 - [ ] **Step 5 (Simulator):** Launch the app with sample receipts, run Find Receipt from the Shortcuts app with a phrase matching several receipts, and confirm the list is filtered and the search field shows the phrase; with a phrase matching one, the receipt opens. If the search field stays empty while the list is filtered, fix the binding before committing.
@@ -196,16 +209,17 @@ Ordering everywhere: newest first by `purchaseDate ?? createdAt`. `search` match
 
 Behaviour to build:
 
+- **One serial queue.** Every operation that touches the index or the state file (a flush of changed ids, a delete, one batch of a full pass) is a job on a single first-in-first-out queue, and each job finishes, awaits included, before the next starts. `@MainActor` alone doesn't give this, because other work runs at each `await`. Each indexing job reads its records from the store inside the job, never earlier. So a receipt deleted before the read isn't indexed, and one deleted after it has its delete job queued behind and is removed. A full pass queues its batches one at a time, so changes and deletes get in between.
 - `start()` (idempotent) consumes `store.changes` in one long-lived task. `.changed` ids are collected and flushed 500 ms after the last event: re-read with `records(for:)`, indexed with `indexAppEntities` in batches of 100. Ids that no longer resolve are treated as deleted. `.deleted` ids are removed with `deleteAppEntities(identifiedBy:ofType:)`.
-- The set of ids currently in the index is kept in a JSON file at `stateURL` (`Application Support/SpotlightIndexedIDs.json`), rewritten after each successful index or delete.
-- `runFullPass()`: if the state file is missing or unreadable, `deleteAppEntities(ofType: ReceiptEntity.self)` first. Then index every receipt in batches of 100 at low task priority, and delete entries for ids in the state file that `allReceiptIDs()` no longer contains.
+- The set of ids currently in the index is kept in a JSON file at `stateURL` (`Application Support/SpotlightIndexedIDs.json`), with new ids added before they are indexed and removed only after a successful delete. A crash in between then leaves an id too many, which the next full pass cleans up, never an entry nobody knows about.
+- `runFullPass()`: if the state file is missing or unreadable, `deleteAppEntities(ofType: ReceiptEntity.self)` first. Then index every receipt in batches of 100 at low task priority, each batch re-read with `records(for:)` in its own job, and delete entries for ids in the state file that `allReceiptIDs()` no longer contains.
 - `AppModel.appBecameActive()` calls `start()` once, runs a full pass 3 seconds after the first activation, and again on the first activation of each later calendar day.
 - Every Core Spotlight error is logged (`Logger`, category "Spotlight") and otherwise ignored.
 
 - [ ] **Step 1:** Write `SpotlightIndexer` as above.
 - [ ] **Step 2:** Wire it into `AppModel` (an optional `spotlight` property, nil unless `indexesSpotlight`) and `appBecameActive()`.
 - [ ] **Step 3:** Run both `xcodebuild` verification commands and `swift test --package-path Packages/ReceiptKit`. Expected: success, no new warnings.
-- [ ] **Step 4 (Simulator):** With the app installed and holding sample receipts, search Spotlight for a store name: the receipt appears with its title and subtitle. Tap it: the app opens on that receipt. Rename the store in the app, then search the new name (found) and the old name (not found). Delete the receipt and search again (not found).
+- [ ] **Step 4 (Simulator):** With the app installed and holding sample receipts, search Spotlight for a store name: the receipt appears with its title and subtitle. Tap it: the app opens on that receipt. Rename the store in the app, then search the new name (found) and the old name (not found). Delete the receipt and search again (not found). Then relaunch and delete a receipt about 3 seconds in, as the full pass runs: it stays gone from Spotlight.
   - If tapping a result does not run `OpenReceiptIntent`, handle the tap instead with `.onContinueUserActivity(CSSearchableItemActionType)` on the root view, mapping the item back to the receipt id, and note which path is used in the commit message.
 - [ ] **Step 5:** Commit: "Spotlight: index receipts and keep the index current".
 
@@ -219,10 +233,9 @@ Behaviour to build:
 - [ ] **Step 3:** Confirm the privacy manifest needs no change (no new required-reason API beyond `UserDefaults`, already declared). If the indexer's state file uses file timestamps, declare `C617.1`.
 - [ ] **Step 4:** Commit: "Phase 2: catalogs and final checks".
 - [ ] **Step 5:** Report the checks only the user can do on real devices:
-  - Install on the iPhone with the free account; the extension installs with the app.
-  - Control Center: add "Scan Receipt", tap it with the app closed and with it open; the scanner appears. On the Mac, the importer appears, including when no window is open.
+  - Install the finished build on the iPhone. (Signing and the Control Center button were checked in Task 1 Step 8; a quick tap confirms they still work.)
   - The same control on the Lock Screen and the Action button.
-  - Find Receipt by voice, with and without saying a store; one match opens the receipt, several show the filtered list, none shows the empty list.
+  - Find Receipt by voice, with and without saying a store, and answering "the Target receipt"; one match opens the receipt, several show the filtered list, none shows the empty list.
   - Open Receipt in Shortcuts shows recent receipts and searches.
   - Spotlight on the phone and the Mac: a store name, a word printed on a receipt, a tag; tapping opens the receipt, including from a cold start.
   - Import an archive, then find an imported receipt in Spotlight.

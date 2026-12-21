@@ -80,6 +80,7 @@ This is also what runs when someone chooses a receipt in Spotlight.
 
 - **Asks for:** one piece of text, "Search". When run by voice without it, Siri asks "Which receipt?".
 - **Does:** searches with the store's search method, then brings the app forward.
+  - Filler words ("the", "my", "receipt" and the like) count only when the store name, tags or notes contain them, not the recognized text. If the phrase as given then matches nothing, it is tried once more without them, because people answer "Which receipt?" with "the Target receipt". The search field then shows the shortened phrase, so the app's own search still agrees with the result.
   - Exactly one match: opens that receipt (`requestedSelection`).
   - Several matches, or none: opens the list with the search field filled in. With none, the list shows its existing no-results state. (My call for the none case: seeing the search you asked for is clearer than a spoken "nothing found" with the app closed.)
 - **New one-shot request:** `AppModel.requestedSearch: String?`. The active window consumes it by switching the sidebar to All, clearing the selection, and setting the filter text. The search field must visibly show the text.
@@ -100,8 +101,8 @@ This is also what runs when someone chooses a receipt in Spotlight.
 
 **Keeping it current (approach A):**
 
-- `ReceiptStore` publishes change events: a set of changed ids, or a set of deleted ids. Every method that saves must publish, including bulk ones (tag rename and removal, return-window changes that touch many receipts, archive import). How the store exposes this (an async stream, a callback) is the builder's call; it must not make the package depend on Spotlight.
-- A `SpotlightIndexer` in the app listens. Changed ids are re-read from the store and indexed; deleted ids are removed. Events arriving close together are batched.
+- `ReceiptStore` publishes change events: a set of changed ids, or a set of deleted ids. Only receipts whose values really changed are announced. Every method that changes receipts must publish, including bulk ones (tag rename and removal, return-window changes that touch many receipts, archive import). How the store exposes this (an async stream, a callback) is the builder's call; it must not make the package depend on Spotlight.
+- A `SpotlightIndexer` in the app listens. Changed ids are re-read from the store and indexed; deleted ids are removed. Events arriving close together are batched. All index work, the full pass included, runs one job at a time in order, so a receipt deleted during a full pass can't be put back.
 - **Full pass:** a few seconds after each launch, and on the first time the app becomes active on a new calendar day (so a "Return by" line whose date has passed is dropped; my call), off the launch path and at low priority, the indexer re-indexes every receipt in batches and removes index entries whose receipts no longer exist. A household has thousands of receipts at most, so this is cheap.
 - A receipt is indexed as soon as it's saved, with whatever it has, and again when reading finishes. An unread receipt is findable only as "Receipt" by date until then.
 - Indexing failures are logged and never shown to the user; the next full pass retries.
@@ -112,7 +113,7 @@ This is also what runs when someone chooses a receipt in Spotlight.
 - A new widget-extension target, `ReceiptSaverControls`, bundle id `dev.cwmchapman.ReceiptSaver.Controls`, for iOS and macOS. It holds one control: a button titled "Scan Receipt" with the `doc.viewfinder` symbol, which runs the existing `ScanReceiptIntent`.
 - `ScanReceiptIntent` is compiled into both the app and the extension. It already declares that it runs in the foreground, so the system opens the app and runs it there, where it sets `scanRequested`. The extension's copy can't reference `AppModel`; how the shared file is arranged so both targets compile is the builder's call. No data is shared.
 - The same control can be put on the Lock Screen and the Action button; that comes free and needs no extra work.
-- **Signing risk:** the extension needs its own app identifier under the personal team. The main spec asks the builder to verify this signs with a free account; only installing on a real iPhone proves it. If it won't sign, stop and bring that back to the user rather than working around it.
+- **Signing risk:** the extension needs its own app identifier under the personal team. The main spec asks the builder to verify this signs with a free account; only installing on a real iPhone proves it, so the user does that right after the extension is built, before the rest of the phase. If it won't sign, stop and bring that back to the user rather than working around it.
 - Adding the target means editing the Xcode project. The builder may do it the way Phase 1 created the project; if that proves fragile, the user adds the target in Xcode and the builder fills it in.
 
 ## Phase 1 leftovers
