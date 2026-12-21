@@ -1,6 +1,9 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "%@" : {
+
+    },
     "%@ · %@" : {
       "localizations" : {
         "en" : {
@@ -323,6 +326,12 @@
     "Only the first %lld pages were imported." : {
 
     },
+    "Open Receipt" : {
+
+    },
+    "Opens a receipt in Receipt Saver." : {
+
+    },
     "Opens in Maps" : {
 
     },
@@ -358,6 +367,12 @@
 
     },
     "Read Receipt Again" : {
+
+    },
+    "Reading receipt…" : {
+
+    },
+    "Reading…" : {
 
     },
     "Reads the store, date, total, barcodes and address from the photos again. Details you edited are kept." : {
@@ -579,6 +594,9 @@
 
     },
     "The store, date and total were read automatically and may be wrong." : {
+
+    },
+    "The store, date and total will appear here." : {
 
     },
     "The tag couldn't be deleted." : {
