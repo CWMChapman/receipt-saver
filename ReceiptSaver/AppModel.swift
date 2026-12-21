@@ -41,6 +41,10 @@ final class AppModel {
     var scanRequested = false
     /// Open the file importer.
     var importRequested = false
+    /// Whether any request is still waiting for a window to take it.
+    var hasPendingRequest: Bool {
+        requestedSelection != nil || scanRequested || importRequested
+    }
 
     /// A user-facing error message, shown in an alert and cleared when dismissed.
     var lastError: String?
