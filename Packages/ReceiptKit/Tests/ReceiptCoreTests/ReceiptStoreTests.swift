@@ -620,4 +620,93 @@ private func day(_ y: Int, _ m: Int, _ d: Int) -> Date {
             #expect(record.merchantAddress == "2 Oak Ave")
         }
     }
+
+    // MARK: Remembered store names
+
+    /// A receipt as processing leaves it: the store name and address read from the scan.
+    private func scanned(_ store: ReceiptStore, name: String?, address: String?,
+                         collection: CollectionID = .personal) async throws -> UUID {
+        let id = try await store.createReceipt(pages: [makePage()], collection: collection)
+        _ = try await store.applyExtracted(
+            ExtractedFieldValues(merchantName: name, merchantAddress: address, purchaseDate: day(2026, 11, 24)), to: id)
+        return id
+    }
+
+    private func rename(_ id: UUID, to name: String?, in store: ReceiptStore) async throws {
+        var edits = FieldEdits()
+        edits.merchantName = .some(name)
+        try await store.applyUserEdits(edits, to: id)
+    }
+
+    // A store name read from a logo ("PJYSK") is often wrong; once renamed, later scans
+    // from the same address get the user's name, even with different punctuation or case.
+    @Test func renamedStoreIsRememberedForItsAddress() async throws {
+        try await withStore { store, _ in
+            let first = try await scanned(store, name: "PJYSK", address: "Eksempelvej 1, 1000 København")
+            try await rename(first, to: "Jysk", in: store)
+            let next = try await scanned(store, name: "Pjsyk", address: "EKSEMPELVEJ 1 1000 KØBENHAVN")
+            let record = try #require(try await store.snapshot(next))
+            #expect(record.merchantName == "Jysk")
+            // Learned, not typed: the next rename of the store can still replace it.
+            #expect(!record.userEditedFields.contains(ReceiptField.merchantName.rawValue))
+        }
+    }
+
+    @Test func rememberedNameNeedsSameAddressAndCollection() async throws {
+        try await withStore { store, _ in
+            let first = try await scanned(store, name: "PJYSK", address: "Eksempelvej 1, 1000 København")
+            try await rename(first, to: "Jysk", in: store)
+            let elsewhere = try await scanned(store, name: "PJYSK", address: "Vestergade 2, 8000 Aarhus")
+            let family = try await scanned(store, name: "PJYSK", address: "Eksempelvej 1, 1000 København", collection: .family)
+            let noAddress = try await scanned(store, name: "PJYSK", address: nil)
+            for id in [elsewhere, family, noAddress] {
+                #expect(try await store.snapshot(id)?.merchantName == "PJYSK")
+            }
+        }
+    }
+
+    @Test func latestRenameAtAnAddressWins() async throws {
+        try await withStore { store, _ in
+            let a = try await scanned(store, name: "PJYSK", address: "Eksempelvej 1, 1000 København")
+            try await rename(a, to: "Jysk", in: store)
+            let b = try await scanned(store, name: "PJYSK", address: "Eksempelvej 1, 1000 København")
+            try await rename(b, to: "JYSK København", in: store)
+            let next = try await scanned(store, name: "PJYSK", address: "Eksempelvej 1, 1000 København")
+            #expect(try await store.snapshot(next)?.merchantName == "JYSK København")
+        }
+    }
+
+    // Renaming one receipt also fixes the store's other receipts at that address whose name
+    // the user hasn't typed, and their return-by follows the new name's policy.
+    @Test func renameUpdatesOtherReceiptsAtTheAddress() async throws {
+        try await withStore { store, _ in
+            let policySource = try await scanned(store, name: "Jysk", address: "Vestergade 2, 8000 Aarhus")
+            try await store.setReturnWindow(days: 30, forMerchantOf: policySource)
+            let older = try await scanned(store, name: "Pjsyk", address: "Eksempelvej 1, 1000 København")
+            let typed = try await scanned(store, name: "PJYSK", address: "Eksempelvej 1, 1000 København")
+            try await rename(typed, to: "Jysk outlet", in: store)
+            let olderBefore = try #require(try await store.snapshot(older))
+            let other = try await scanned(store, name: "PJYSK", address: "Eksempelvej 1, 1000 København", collection: .family)
+            let current = try await scanned(store, name: "PJYSK", address: "Eksempelvej 1, 1000 København")
+            try await rename(current, to: "Jysk", in: store)
+
+            let updated = try #require(try await store.snapshot(older))
+            #expect(updated.merchantName == "Jysk")
+            #expect(updated.returnByDate == ReturnWindow.returnBy(purchase: day(2026, 11, 24), windowDays: 30, calendar: .current))
+            #expect(updated.modifiedAt > olderBefore.modifiedAt)
+            #expect(try await store.snapshot(typed)?.merchantName == "Jysk outlet")
+            #expect(try await store.snapshot(other)?.merchantName == "PJYSK")
+        }
+    }
+
+    @Test func clearingTheNameTeachesNothing() async throws {
+        try await withStore { store, _ in
+            let a = try await scanned(store, name: "PJYSK", address: "Eksempelvej 1, 1000 København")
+            let b = try await scanned(store, name: "PJYSK", address: "Eksempelvej 1, 1000 København")
+            try await rename(a, to: nil, in: store)
+            #expect(try await store.snapshot(b)?.merchantName == "PJYSK")
+            let next = try await scanned(store, name: "PJYSK", address: "Eksempelvej 1, 1000 København")
+            #expect(try await store.snapshot(next)?.merchantName == "PJYSK")
+        }
+    }
 }

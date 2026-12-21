@@ -104,6 +104,9 @@ public actor ReceiptStore: ModelActor {
 
     // MARK: - Field values
 
+    /// A store name the user types is remembered for the receipt's store address: see
+    /// `rememberedName(for:)`. Other receipts at that address, in the same collection, whose
+    /// name the user hasn't typed take the new name too.
     public func applyUserEdits(_ edits: FieldEdits, to id: UUID) async throws {
         let r = try existing(id)
         var edited: [ReceiptField] = []
@@ -128,6 +131,9 @@ public actor ReceiptStore: ModelActor {
         if edits.purchaseDate != nil || edits.merchantName != nil {
             recomputeReturnBy(r, from: try policyModels())
         }
+        if let name = edits.merchantName ?? nil, !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            try renameStoreAtAddress(of: r, to: name)
+        }
         // A user-set return-by is tracked; clearing it stops tracking. Never touches .returned/.kept.
         if let v = edits.returnByDate {
             if v != nil, r.returnStatus == .none { r.returnStatus = .open }
@@ -137,7 +143,8 @@ public actor ReceiptStore: ModelActor {
         try save()
     }
 
-    /// Applies extracted values, skipping fields the user edited. Returns false if
+    /// Applies extracted values, skipping fields the user edited. A store name the user typed
+    /// for the same address wins over the extracted one. Returns false if
     /// the receipt no longer exists (e.g. deleted while processing). Does not clear
     /// `needsReview`. Sets `processedAt` unless `markProcessed` is false (a run that
     /// couldn't read the pages, which should be retried).
@@ -151,6 +158,9 @@ public actor ReceiptStore: ModelActor {
         let before = (merchant: r.merchantName, date: r.purchaseDate)
         if let v = fields.merchantName, !edited.contains(.merchantName) { r.merchantName = v }
         if let v = fields.merchantAddress, !edited.contains(.merchantAddress) { r.merchantAddress = v }
+        if !edited.contains(.merchantName), let remembered = try rememberedName(for: r) {
+            r.merchantName = remembered
+        }
         if let v = fields.purchaseDate, !edited.contains(.purchaseDate) { r.purchaseDate = v }
         if let v = fields.total, !edited.contains(.total) { r.total = v }
         if let v = fields.currencyCode, !edited.contains(.currencyCode) { r.currencyCode = v }
@@ -405,6 +415,51 @@ public actor ReceiptStore: ModelActor {
         change(r)
         r.modifiedAt = .now
         try save()
+    }
+
+    // MARK: Remembered store names
+
+    /// Lowercased letters and digits only, so "Eksempelvej 1, 1000 København" and "EKSEMPELVEJ 1 1000 KØBENHAVN" match.
+    static func addressKey(_ address: String?) -> String {
+        String((address ?? "").lowercased().filter { $0.isLetter || $0.isNumber })
+    }
+
+    /// Receipts in `r`'s collection at `r`'s store address, `r` excluded. Empty without an address.
+    private func receiptsAtAddress(of r: Receipt) throws -> [Receipt] {
+        let key = Self.addressKey(r.merchantAddress)
+        guard !key.isEmpty else { return [] }
+        let collectionRaw = r.collectionIDRaw
+        let id = r.id
+        return try modelContext.fetch(FetchDescriptor<Receipt>(
+            predicate: #Predicate { $0.collectionIDRaw == collectionRaw && $0.id != id && $0.merchantAddress != nil }))
+            .filter { Self.addressKey($0.merchantAddress) == key }
+    }
+
+    /// The store name the user last typed on a receipt at `r`'s address, in `r`'s collection.
+    /// Store names read from a logo are often wrong ("PJYSK" for JYSK); the address is
+    /// printed in plain text and reads reliably, so it identifies the store.
+    private func rememberedName(for r: Receipt) throws -> String? {
+        try receiptsAtAddress(of: r)
+            .filter { $0.userEditedFields.contains(ReceiptField.merchantName.rawValue) }
+            .filter { !($0.merchantName ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+            .max { $0.modifiedAt < $1.modifiedAt }?
+            .merchantName
+    }
+
+    /// Gives `name` to the other receipts at `r`'s address whose name the user hasn't typed,
+    /// re-deriving their return-by. Bumps `modifiedAt` only on receipts it changed. Doesn't save.
+    private func renameStoreAtAddress(of r: Receipt, to name: String) throws {
+        let others = try receiptsAtAddress(of: r).filter {
+            !$0.userEditedFields.contains(ReceiptField.merchantName.rawValue) && $0.merchantName != name
+        }
+        guard !others.isEmpty else { return }
+        let policies = try policyModels()
+        let now = Date.now
+        for other in others {
+            other.merchantName = name
+            recomputeReturnBy(other, from: policies)
+            other.modifiedAt = now
+        }
     }
 
     private func policyModels() throws -> [MerchantPolicy] {
