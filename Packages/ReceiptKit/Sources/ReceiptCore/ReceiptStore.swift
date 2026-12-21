@@ -70,10 +70,16 @@ public actor ReceiptStore: ModelActor {
     public nonisolated let modelContainer: ModelContainer
     private let imageStore: ImageStore
 
+    /// The receipts each successful save added, edited or deleted. For one consumer: events
+    /// are divided among several. Events sent before it starts reading are kept.
+    public nonisolated let changes: AsyncStream<ReceiptChange>
+    private let changesContinuation: AsyncStream<ReceiptChange>.Continuation
+
     public init(modelContainer: ModelContainer, imageStore: ImageStore) {
         self.modelExecutor = DefaultSerialModelExecutor(modelContext: ModelContext(modelContainer))
         self.modelContainer = modelContainer
         self.imageStore = imageStore
+        (changes, changesContinuation) = AsyncStream.makeStream()
     }
 
     // MARK: - Create / delete
@@ -516,33 +522,54 @@ public actor ReceiptStore: ModelActor {
            let policy = ReturnWindow.bestPolicy(for: merchant, in: policies) {
             apply(days: policy.returnWindowDays, to: r)
         } else {
-            r.returnByDate = nil
+            if r.returnByDate != nil { r.returnByDate = nil }
             if r.returnStatus == .open { r.returnStatus = .none }
         }
     }
 
     /// Sets return-by = purchase date + `days` when the receipt has a purchase date,
     /// is open or untracked, and its return-by isn't user-edited. Untracked becomes open.
-    /// Returns whether it changed anything.
+    /// Returns whether it changed anything. Assigns only values that differ: SwiftData counts
+    /// setting an equal value as a change, which `save()` would announce.
     @discardableResult
     private func apply(days: Int, to r: Receipt) -> Bool {
         guard let purchase = r.purchaseDate,
               r.returnStatus == .none || r.returnStatus == .open,
               !r.userEditedFields.contains(ReceiptField.returnByDate.rawValue)
         else { return false }
-        r.returnByDate = ReturnWindow.returnBy(purchase: purchase, windowDays: days, calendar: .current)
-        if r.returnStatus == .none { r.returnStatus = .open }
-        return true
+        let returnBy = ReturnWindow.returnBy(purchase: purchase, windowDays: days, calendar: .current)
+        var changed = false
+        if r.returnByDate != returnBy {
+            r.returnByDate = returnBy
+            changed = true
+        }
+        if r.returnStatus == .none {
+            r.returnStatus = .open
+            changed = true
+        }
+        return changed
     }
 
     /// Saves, or discards the unsaved changes and rethrows, so a failed write never
-    /// lingers in the context to be saved by a later call.
+    /// lingers in the context to be saved by a later call. A successful save is announced
+    /// on `changes`; every write must go through here.
     private func save() throws {
+        // Read before saving, which empties these lists.
+        let deleted = Self.receiptIDs(in: modelContext.deletedModelsArray)
+        let changed = Self.receiptIDs(in: modelContext.insertedModelsArray)
+            .union(Self.receiptIDs(in: modelContext.changedModelsArray))
+            .subtracting(deleted)
         do {
             try modelContext.save()
         } catch {
             modelContext.rollback()
             throw error
         }
+        if !changed.isEmpty { changesContinuation.yield(.changed(changed)) }
+        if !deleted.isEmpty { changesContinuation.yield(.deleted(deleted)) }
+    }
+
+    private static func receiptIDs(in models: [any PersistentModel]) -> Set<UUID> {
+        Set(models.compactMap { ($0 as? Receipt)?.id })
     }
 }
