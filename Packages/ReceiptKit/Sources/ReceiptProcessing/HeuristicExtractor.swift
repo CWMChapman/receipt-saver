@@ -17,7 +17,7 @@ public struct HeuristicExtractor: FieldExtractor {
             merchantAddress: Self.address(in: text),
             purchaseDate: Self.date(in: text),
             total: total?.amount,
-            currencyCode: total?.currency
+            currencyCode: total.flatMap { $0.currency ?? Self.impliedCurrency(in: text) }
         )
     }
 
@@ -30,9 +30,11 @@ public struct HeuristicExtractor: FieldExtractor {
     /// "SUBTOTAL", "TOTAL SAVINGS", "TOTAL TAX", "TOTAL ITEMS 2" and the Danish pre-tax "Netto"
     /// don't match because another word or a bare count follows the label, or there is no label.
     /// The Danish labels ("I ALT", "AT BETALE", "TIL BETALING") are the tax-inclusive total.
+    /// Anything after the amount other than ASCII letters and digits is ignored: text
+    /// recognition sometimes adds stray marks there ("342,28šŚ").
     private static let totalLine = try! NSRegularExpression(
         pattern: #"^[^A-Za-z]*(?:GRAND TOTAL|TOTAL DUE|TOTAL|BALANCE DUE|AMOUNT DUE|I ALT|AT BETALE|TIL BETALING)[\s.:]*"#
-            + currency + #"?\s*"# + number + #"\s*"# + currency + #"?\s*$"#,
+            + currency + #"?\s*"# + number + #"\s*"# + currency + #"?[^A-Za-z0-9]*$"#,
         options: [.caseInsensitive])
 
     /// The last TOTAL line from the bottom of the receipt. Its currency comes from the symbol or
@@ -48,6 +50,16 @@ public struct HeuristicExtractor: FieldExtractor {
             return (amount, currencyCode(symbol: symbol, number: String(line[r])))
         }
         return nil
+    }
+
+    /// A Danish business registration number (CVR or SE number) means the receipt is Danish,
+    /// so a total printed without a currency, or with the ambiguous "kr", is in DKK.
+    private static let danishRegistration = try! NSRegularExpression(
+        pattern: #"\b(?:CVR|SE)[\s.\-:]*(?:NR|NUMMER)?[\s.:]*\d{8}\b"#, options: [.caseInsensitive])
+
+    private static func impliedCurrency(in text: String) -> String? {
+        let range = NSRange(text.startIndex..., in: text)
+        return danishRegistration.firstMatch(in: text, range: range) == nil ? nil : "DKK"
     }
 
     /// The last "." or "," followed by exactly two digits is the decimal mark; other separators are grouping.
@@ -80,27 +92,38 @@ public struct HeuristicExtractor: FieldExtractor {
     }
 
     private static let numericDate = try! NSRegularExpression(pattern: #"\b(\d{1,2})/(\d{1,2})/(\d{2}|\d{4})\b"#)
+    /// 2026-11-24.
+    private static let isoDate = try! NSRegularExpression(pattern: #"\b(\d{4})-(\d{1,2})-(\d{1,2})\b"#)
+    /// Day, month, four-digit year, separated alike by spaces, dashes or dots: "07 11 2026",
+    /// "07-12-2026", "10.12.2026", the European order Danish receipts print.
+    private static let dayMonthYear = try! NSRegularExpression(pattern: #"\b(\d{1,2})([ .\-])(\d{1,2})\2(\d{4})\b"#)
     /// A detector match only counts as a date if its text has a month name or a numeric date shape.
     private static let dateShape = try! NSRegularExpression(
         pattern: #"\d+[/.\-]\d+|jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec"#, options: [.caseInsensitive])
 
-    /// US order first (MM/DD/YYYY, MM/DD/YY), independent of the device locale; the result is noon
-    /// in the current time zone on the Gregorian calendar. Invalid dates such as 02/30 fall through
-    /// to `NSDataDetector`, whose time-only matches (no day component) are ignored.
+    /// Slashes are US order (MM/DD/YYYY, MM/DD/YY); then ISO (YYYY-MM-DD); then day-month-year
+    /// with spaces, dashes or dots. All independent of the device locale; the result is noon
+    /// in the current time zone on the Gregorian calendar. Invalid dates such as 02/30 fall
+    /// through to `NSDataDetector`, whose time-only matches (no day component) are ignored.
     private static func date(in text: String) -> Date? {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = .current
         let whole = NSRange(text.startIndex..., in: text)
-        for match in numericDate.matches(in: text, range: whole) {
-            let parts = (1...3).compactMap { Range(match.range(at: $0), in: text).flatMap { Int(text[$0]) } }
-            guard parts.count == 3 else { continue }
-            let year = parts[2] < 100 ? 2000 + parts[2] : parts[2]
-            let components = DateComponents(year: year, month: parts[0], day: parts[1], hour: 12)
-            // Rejects month/day out of range and days the month doesn't have.
-            if (1...12).contains(parts[0]), (1...31).contains(parts[1]),
-               let date = calendar.date(from: components),
-               calendar.dateComponents([.month, .day], from: date).day == parts[1] {
-                return date
+        /// (regex, capture groups for year, month, day)
+        let shapes: [(NSRegularExpression, year: Int, month: Int, day: Int)] = [
+            (numericDate, 3, 1, 2), (isoDate, 1, 2, 3), (dayMonthYear, 4, 3, 1),
+        ]
+        for (regex, y, m, d) in shapes {
+            for match in regex.matches(in: text, range: whole) {
+                func part(_ i: Int) -> Int? { Range(match.range(at: i), in: text).flatMap { Int(text[$0]) } }
+                guard let rawYear = part(y), let month = part(m), let day = part(d) else { continue }
+                let year = rawYear < 100 ? 2000 + rawYear : rawYear
+                // Rejects month/day out of range and days the month doesn't have.
+                if (1...12).contains(month), (1...31).contains(day),
+                   let date = calendar.date(from: DateComponents(year: year, month: month, day: day, hour: 12)),
+                   calendar.dateComponents([.month, .day], from: date).day == day {
+                    return date
+                }
             }
         }
         guard let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.date.rawValue) else { return nil }

@@ -53,6 +53,44 @@ private func fixture(_ name: String) throws -> String {
         #expect(try await h.extract(from: "Netto DKK 736,00\nMoms 25% DKK 184,00").total == nil)
     }
 
+    // Text recognition sometimes adds stray marks after the amount ("342,28šŚ").
+    @Test func strayCharactersAfterTotal() async throws {
+        let h = HeuristicExtractor()
+        #expect(try await h.extract(from: "TOTAL 342,28šŚ").total == Decimal(string: "342.28"))
+        #expect(try await h.extract(from: "AT BETALE 131,56łźł").total == Decimal(string: "131.56"))
+        #expect(try await h.extract(from: "TOTAL 42.18 *").total == Decimal(string: "42.18"))
+        // A word after the amount is still not a total line.
+        #expect(try await h.extract(from: "TOTAL 5.00 SAVED").total == nil)
+    }
+
+    // Danish receipts print day-month-year with spaces, dashes or dots, or ISO dates.
+    @Test func europeanAndISODates() async throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = .current
+        let cases: [(String, Int, Int)] = [
+            ("Kasse:1 Bon:100 07 11 2026 10:00:00", 11, 7),
+            ("07-12-2026 10:00 0001 001 0001 01 001", 12, 7),
+            ("Dato: 10.12.2026", 12, 10),
+            ("2026-11-24 10:00", 11, 24),
+        ]
+        for (text, month, day) in cases {
+            let date = try #require(try await HeuristicExtractor().extract(from: text).purchaseDate, "\(text)")
+            let c = calendar.dateComponents([.year, .month, .day], from: date)
+            #expect(c.year == 2026 && c.month == month && c.day == day, "\(text)")
+        }
+        // A phone number is not a date.
+        #expect(try await HeuristicExtractor().extract(from: "Tlf: 98 21 32 11").purchaseDate == nil)
+    }
+
+    // A total with no currency printed is in DKK when the receipt carries a Danish CVR or SE number.
+    @Test func danishRegistrationImpliesDKK() async throws {
+        let h = HeuristicExtractor()
+        #expect(try await h.extract(from: "CVR.NR.12345678\nAT BETALE 141,19").currencyCode == "DKK")
+        #expect(try await h.extract(from: "SE-nr. 87654321\nTOTAL 342,28").currencyCode == "DKK")
+        #expect(try await h.extract(from: "CVR 11223344\nI ALT 99,95 kr.").currencyCode == "DKK")
+        #expect(try await h.extract(from: "AT BETALE 141,19").currencyCode == nil)
+    }
+
     @Test func heuristicFindsDate() async throws {
         let r = try await HeuristicExtractor().extract(from: fixture("target"))
         let date = try #require(r.purchaseDate)

@@ -39,18 +39,11 @@ private enum Field: String, CaseIterable {
 private let knownMisses: Set<String> = [
     // The bird in the logo reads as a letter ("PJYSK"); remembered renames cover it in the app.
     "receipt-1.pdf.merchant",
-    // Stray characters after the amount ("342,28šŚ") break the TOTAL line; no currency printed.
+    // The first line under the logo is the slogan's first word ("Super").
     "receipt-2.pdf.merchant",
-    "receipt-2.pdf.total",
-    "receipt-2.pdf.currency",
-    // Dates printed "07 11 2026"; no currency printed; the address detector drops the postcode.
+    // The address detector drops the postcode.
     "receipt-3.pdf.address",
-    "receipt-3.pdf.date",
-    "receipt-3.pdf.currency",
     "receipt-4.pdf.address",
-    "receipt-4.pdf.date",
-    "receipt-4.pdf.total",
-    "receipt-4.pdf.currency",
 ]
 
 private enum Corpus {
