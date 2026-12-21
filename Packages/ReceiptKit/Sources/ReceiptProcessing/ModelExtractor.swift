@@ -11,7 +11,7 @@ public struct ReceiptFieldsGuess: Sendable, Equatable {
     @Guide(description: "The purchase date in yyyy-MM-dd format.")
     public var purchaseDateISO: String?
 
-    @Guide(description: "The final total paid, digits and decimal point only, for example 42.17.")
+    @Guide(description: "The final total paid, including tax or VAT (moms), never a net, pre-tax or subtotal amount. Digits and decimal point only, for example 42.17.")
     public var totalAmount: String?
 
     @Guide(description: "The three-letter ISO 4217 currency code, for example USD.")
@@ -69,8 +69,12 @@ extension ExtractedFieldValues {
 
     private static func decimal(from s: String?) -> Decimal? {
         guard var t = clean(s) else { return nil }
-        t = t.replacingOccurrences(of: "$", with: "").replacingOccurrences(of: ",", with: "")
-        t = t.trimmingCharacters(in: .whitespaces)
+        // A currency printed with the amount ("920,00DKK", "kr. 99,95", "$12.50") is not part of it.
+        t = t.replacingOccurrences(of: #"^\s*(?:[$€£]|kr\.?|[A-Za-z]{3})\s*|\s*(?:[$€£]|kr\.?|[A-Za-z]{3})\s*$"#,
+                                   with: "", options: [.regularExpression, .caseInsensitive])
+        // "920,00" and "1.234,50" as well as "1,234.50".
+        if let value = HeuristicExtractor.decimal(t) { return value }
+        t = t.replacingOccurrences(of: ",", with: "")
         guard !t.isEmpty else { return nil }
         // Decimal(string:) accepts a numeric prefix, so require the whole string to be a number.
         let scanner = Scanner(string: t)
@@ -107,7 +111,10 @@ public struct ModelExtractor: FieldExtractor {
     }
 }
 
-/// Uses `primary`; if it throws, uses `fallback`; otherwise fills the primary's nil fields from the fallback.
+/// Uses `primary`; if it throws, uses `fallback`; otherwise fills the primary's nil fields from the
+/// fallback, and takes the fallback's total over the primary's. The fallback's total comes from a
+/// line labelled TOTAL, which beats the model: on a receipt that also prints a pre-tax amount
+/// (Danish "Netto") the model sometimes picks that one. The currency stays the primary's.
 public struct ChainedExtractor: FieldExtractor {
     private let primary: any FieldExtractor
     private let fallback: any FieldExtractor
@@ -124,25 +131,16 @@ public struct ChainedExtractor: FieldExtractor {
         } catch {
             return try await fallback.extract(from: text)
         }
-        guard result.hasMissingField else { return result }
         guard let backup = try? await fallback.extract(from: text) else { return result }
+        result.total = backup.total ?? result.total
         result.merchantName = result.merchantName ?? backup.merchantName
         result.merchantAddress = result.merchantAddress ?? backup.merchantAddress
         result.purchaseDate = result.purchaseDate ?? backup.purchaseDate
-        result.total = result.total ?? backup.total
         result.currencyCode = result.currencyCode ?? backup.currencyCode
         result.recognizedText = result.recognizedText ?? backup.recognizedText
         result.barcodes = result.barcodes ?? backup.barcodes
         result.latitude = result.latitude ?? backup.latitude
         result.longitude = result.longitude ?? backup.longitude
         return result
-    }
-}
-
-private extension ExtractedFieldValues {
-    var hasMissingField: Bool {
-        merchantName == nil || merchantAddress == nil || purchaseDate == nil || total == nil
-            || currencyCode == nil || recognizedText == nil || barcodes == nil
-            || latitude == nil || longitude == nil
     }
 }

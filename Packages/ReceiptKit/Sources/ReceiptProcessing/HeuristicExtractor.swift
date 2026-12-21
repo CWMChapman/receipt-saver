@@ -16,29 +16,60 @@ public struct HeuristicExtractor: FieldExtractor {
             merchantName: Self.merchant(in: lines),
             merchantAddress: Self.address(in: text),
             purchaseDate: Self.date(in: text),
-            total: total,
-            currencyCode: total == nil ? nil : "USD"
+            total: total?.amount,
+            currencyCode: total?.currency
         )
     }
 
     // MARK: Total
 
-    private static let amount = #"\$?\s*(\d{1,3}(?:,\d{3})*\.\d{2}|\d+\.\d{2})"#
-    /// A TOTAL-style label, then only the amount. "SUBTOTAL", "TOTAL SAVINGS", "TOTAL TAX" and
-    /// "TOTAL ITEMS 2" don't match because a word or a bare count follows the label.
+    private static let currency = #"(\$|€|£|kr\.?|DKK|SEK|NOK|EUR|USD|GBP)"#
+    /// 1,234.56 or 1234.56 (US), 1.234,56 or 1234,56 (European).
+    private static let number = #"(\d{1,3}(?:[.,]\d{3})+[.,]\d{2}|\d+[.,]\d{2})"#
+    /// A TOTAL-style label, then only the amount, with an optional currency before or after it.
+    /// "SUBTOTAL", "TOTAL SAVINGS", "TOTAL TAX", "TOTAL ITEMS 2" and the Danish pre-tax "Netto"
+    /// don't match because another word or a bare count follows the label, or there is no label.
+    /// The Danish labels ("I ALT", "AT BETALE", "TIL BETALING") are the tax-inclusive total.
     private static let totalLine = try! NSRegularExpression(
-        pattern: #"^[^A-Za-z]*(?:GRAND TOTAL|TOTAL DUE|TOTAL|BALANCE DUE|AMOUNT DUE)[\s.:]*"# + amount + #"\s*$"#,
+        pattern: #"^[^A-Za-z]*(?:GRAND TOTAL|TOTAL DUE|TOTAL|BALANCE DUE|AMOUNT DUE|I ALT|AT BETALE|TIL BETALING)[\s.:]*"#
+            + currency + #"?\s*"# + number + #"\s*"# + currency + #"?\s*$"#,
         options: [.caseInsensitive])
 
-    private static func total(in lines: [String]) -> Decimal? {
+    /// The last TOTAL line from the bottom of the receipt. Its currency comes from the symbol or
+    /// code printed with it; a bare amount with a decimal point is taken as USD, as before;
+    /// "kr" alone (Danish, Swedish or Norwegian) and a bare comma amount give no currency.
+    private static func total(in lines: [String]) -> (amount: Decimal, currency: String?)? {
         for line in lines.reversed() {
             let range = NSRange(line.startIndex..., in: line)
             guard let match = totalLine.firstMatch(in: line, range: range),
-                  let r = Range(match.range(at: 1), in: line) else { continue }
-            let digits = line[r].replacingOccurrences(of: ",", with: "")
-            return Decimal(string: digits, locale: Locale(identifier: "en_US_POSIX"))
+                  let r = Range(match.range(at: 2), in: line),
+                  let amount = decimal(String(line[r])) else { continue }
+            let symbol = [1, 3].lazy.compactMap { Range(match.range(at: $0), in: line).map { String(line[$0]) } }.first
+            return (amount, currencyCode(symbol: symbol, number: String(line[r])))
         }
         return nil
+    }
+
+    /// The last "." or "," followed by exactly two digits is the decimal mark; other separators are grouping.
+    static func decimal(_ number: String) -> Decimal? {
+        guard number.count >= 3 else { return nil }
+        let cut = number.index(number.endIndex, offsetBy: -3)
+        guard [".", ","].contains(number[cut]) else { return nil }
+        let whole = number[..<cut].filter(\.isNumber)
+        let fraction = number[number.index(after: cut)...]
+        guard !whole.isEmpty, fraction.allSatisfy(\.isNumber) else { return nil }
+        return Decimal(string: "\(whole).\(fraction)", locale: Locale(identifier: "en_US_POSIX"))
+    }
+
+    private static func currencyCode(symbol: String?, number: String) -> String? {
+        switch symbol?.uppercased() {
+        case nil: return number.dropLast(2).last == "." ? "USD" : nil
+        case "$": return "USD"
+        case "€": return "EUR"
+        case "£": return "GBP"
+        case "KR", "KR.": return nil
+        case let code?: return code
+        }
     }
 
     // MARK: Date and address

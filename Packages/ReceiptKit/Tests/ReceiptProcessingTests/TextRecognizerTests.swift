@@ -52,6 +52,19 @@ private func renderImage(_ text: String?, width: Int = 800, height: Int = 200) t
         #expect(text == "PAGE 20\nPAGE 30")
     }
 
+    // Boxes from the Jysk receipt: a label and its amount are separate observations whose
+    // boxes only partly overlap (crumpled paper), and must come out as one line.
+    @Test func labelsAndAmountsShareARow() {
+        let boxes: [(CGRect, String)] = [
+            (CGRect(x: 0.572, y: 0.4400, width: 0.404, height: 0.0226), "920,00DKK"),
+            (CGRect(x: 0.084, y: 0.4400, width: 0.236, height: 0.0198), "TOTAL"),
+            (CGRect(x: 0.747, y: 0.4024, width: 0.229, height: 0.0090), "DKK 736,00"),
+            (CGRect(x: 0.127, y: 0.3983, width: 0.120, height: 0.0087), "Netto"),
+            (CGRect(x: 0.301, y: 0.8808, width: 0.476, height: 0.0465), "PJYSK"),
+        ]
+        #expect(TextRecognizer.rows(boxes) == ["PJYSK", "TOTAL 920,00DKK", "Netto DKK 736,00"])
+    }
+
     @Test func allPagesFailedThrows() async throws {
         struct Failure: Error {}
         let recognizer = TextRecognizer { _ in throw Failure() }

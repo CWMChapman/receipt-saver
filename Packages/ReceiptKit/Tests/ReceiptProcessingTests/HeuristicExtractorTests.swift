@@ -36,6 +36,23 @@ private func fixture(_ name: String) throws -> String {
         #expect(r.total == Decimal(string: "12.00"))
     }
 
+    // A Danish receipt: comma decimals, the currency after the amount, and the pre-tax
+    // "Netto" line below the tax-inclusive TOTAL. The TOTAL line wins.
+    @Test func danishTotalIncludesTax() async throws {
+        let r = try await HeuristicExtractor().extract(from: fixture("jysk"))
+        #expect(r.total == Decimal(string: "920.00"))
+        #expect(r.currencyCode == "DKK")
+    }
+
+    @Test func europeanAmountFormats() async throws {
+        let h = HeuristicExtractor()
+        #expect(try await h.extract(from: "I ALT 1.234,50 kr.").total == Decimal(string: "1234.50"))
+        #expect(try await h.extract(from: "AT BETALE DKK 99,95").total == Decimal(string: "99.95"))
+        #expect(try await h.extract(from: "TOTAL 12,00 EUR").currencyCode == "EUR")
+        #expect(try await h.extract(from: "TOTAL 1,234.50").total == Decimal(string: "1234.50"))
+        #expect(try await h.extract(from: "Netto DKK 736,00\nMoms 25% DKK 184,00").total == nil)
+    }
+
     @Test func heuristicFindsDate() async throws {
         let r = try await HeuristicExtractor().extract(from: fixture("target"))
         let date = try #require(r.purchaseDate)
