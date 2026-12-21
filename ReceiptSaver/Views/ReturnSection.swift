@@ -46,6 +46,7 @@ struct ReturnSection: View {
                 merchantName: windowMerchant,
                 days: $windowDays,
                 onSave: saveWindow)
+                .closesForRequests()
         }
         .onChange(of: matches.isEmpty) { _, isGone in
             if isGone { isSettingWindow = false }

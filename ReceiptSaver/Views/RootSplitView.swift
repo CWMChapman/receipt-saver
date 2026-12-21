@@ -39,6 +39,8 @@ struct RootSplitView: View {
         .onChange(of: app.requestedSearch) { consumeRequests() }
         .onChange(of: app.scanRequested) { consumeRequests() }
         .onChange(of: app.importRequested) { consumeRequests() }
+        .onChange(of: window.hasUnsavedEdits) { consumeRequests() }
+        .onChange(of: window.openSheets) { consumeRequests() }
         .onChange(of: app.tags.tags) { old, new in
             window.tagLibraryChanged(from: old, to: new)
         }

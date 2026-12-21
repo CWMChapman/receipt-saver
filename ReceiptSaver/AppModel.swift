@@ -36,6 +36,7 @@ final class AppModel {
     @ObservationIgnored private let spotlight: SpotlightIndexer?
     /// When the last full Spotlight pass was started; nil until the first since launch.
     @ObservationIgnored private var lastSpotlightPass: Date?
+    @ObservationIgnored private var dayChanges: Task<Void, Never>?
 
     // One-shot requests from outside any window (notification tap, App Intents — Task 17).
     // The active window consumes each one and clears it, so only one window reacts.
@@ -207,11 +208,19 @@ final class AppModel {
     }
 
     /// Follows changes from the first activation on, and re-indexes everything shortly after
-    /// launch and on the first activation of each later day (a "Return by" line whose date has
+    /// launch and whenever a new day starts (a "Return by" line whose date has
     /// passed goes away).
     private func updateSpotlight() {
         guard let spotlight else { return }
         spotlight.start()
+        if dayChanges == nil {
+            // A Mac window stays active for days, so no activation marks the new day.
+            dayChanges = Task { [weak self] in
+                for await _ in NotificationCenter.default.notifications(named: .NSCalendarDayChanged).map({ _ in () }) {
+                    self?.updateSpotlight()
+                }
+            }
+        }
         if let last = lastSpotlightPass, Calendar.current.isDateInToday(last) { return }
         lastSpotlightPass = .now
         Task(priority: .utility) {

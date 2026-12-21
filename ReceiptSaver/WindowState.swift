@@ -21,6 +21,13 @@ final class WindowState {
     var isScannerPresented = false
     /// Presents the file importer.
     var isImporterPresented = false
+    /// How many sheets and covers marked `closesForRequests()` are open.
+    var openSheets = 0
+    /// Tells them to close, because a request is waiting.
+    private(set) var sheetsShouldClose = false
+    /// The edit sheet is open and something in it was changed. Requests from outside wait
+    /// for it to close, since showing another receipt would discard the edits.
+    var hasUnsavedEdits = false
 
     /// Scan Receipt (toolbar, ⌘N). Where there's no document camera (the Mac, the
     /// Simulator) it opens the file importer instead.
@@ -81,8 +88,12 @@ final class WindowState {
     }
 
     /// Takes over any pending one-shot request from `AppModel` and clears it there.
-    /// Call only from the active window.
+    /// Call only from the active window, and again when a sheet closes: until then the
+    /// request stays pending, since a sheet would hide the result and block the scanner.
     func consumeRequests(from app: AppModel) {
+        guard app.hasPendingRequest, !hasUnsavedEdits else { return }
+        sheetsShouldClose = openSheets > 0
+        guard !sheetsShouldClose else { return }
         if let id = app.requestedSelection {
             app.requestedSelection = nil
             sidebarSelection = .all
@@ -103,6 +114,29 @@ final class WindowState {
             app.importRequested = false
             importReceipts()
         }
+    }
+}
+
+extension View {
+    /// For the content of a sheet or cover: closes it when a request from outside the window
+    /// arrives, unless there are unsaved edits.
+    func closesForRequests() -> some View {
+        modifier(ClosesForRequests())
+    }
+}
+
+private struct ClosesForRequests: ViewModifier {
+    /// Nil outside a main window (previews, the Mac's Settings window).
+    @Environment(WindowState.self) private var window: WindowState?
+    @Environment(\.dismiss) private var dismiss
+
+    func body(content: Content) -> some View {
+        content
+            .onAppear { window?.openSheets += 1 }
+            .onDisappear { window?.openSheets -= 1 }
+            .onChange(of: window?.sheetsShouldClose) { _, shouldClose in
+                if shouldClose == true { dismiss() }
+            }
     }
 }
 

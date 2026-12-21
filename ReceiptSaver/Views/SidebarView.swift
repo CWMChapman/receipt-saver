@@ -91,6 +91,7 @@ struct SidebarView: View {
         }
         .sheet(isPresented: $isSettingsPresented) {
             SettingsSheet()
+                .closesForRequests()
         }
         #endif
     }

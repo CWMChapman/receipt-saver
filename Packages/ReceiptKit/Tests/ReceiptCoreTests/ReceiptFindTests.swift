@@ -168,4 +168,24 @@ private func add(
             #expect(try await store.find(text: "my Nowhere receipt") == .list("my Nowhere receipt"))
         }
     }
+
+    /// "the" and "receipt" are printed on many receipts; that must not pick one out.
+    @Test func findIgnoresFillerWordsPrintedOnAReceipt() async throws {
+        try await withStore { store in
+            let old = try await add("Target", on: day(2024, 1, 1), to: store)
+            _ = try await store.applyExtracted(
+                ExtractedFieldValues(recognizedText: "Keep this receipt for the return"), to: old)
+            try await add("Target", on: day(2026, 12, 1), to: store)
+            #expect(try await store.find(text: "the Target receipt") == .list("Target"))
+        }
+    }
+
+    @Test func findUsesFillerWordsTheUserWrote() async throws {
+        try await withStore { store in
+            let tagged = try await add("Target", to: store)
+            try await store.setTags(["for mum"], on: tagged)
+            try await add("Target", to: store)
+            #expect(try await store.find(text: "Target for mum") == .open(tagged))
+        }
+    }
 }

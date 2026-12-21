@@ -102,21 +102,26 @@ private struct ReceiptDetailContent: View {
         .toolbar { toolbar(receipt) }
         .sheet(isPresented: $isEditing) {
             ReceiptEditView(receipt: receipt)
+                .closesForRequests()
         }
         #if os(iOS)
         .fullScreenCover(isPresented: isShowingPages) {
             ReceiptPagesFullScreenView(pageURLs: pageURLs(receipt), startPage: openedPage ?? 0)
+                .closesForRequests()
         }
         .fullScreenCover(isPresented: $isShowingBarcode) {
             BarcodeFullScreenView(receiptID: receipt.id)
+                .closesForRequests()
         }
         #else
         .sheet(isPresented: isShowingPages) {
             ReceiptPagesFullScreenView(pageURLs: pageURLs(receipt), startPage: openedPage ?? 0)
+                .closesForRequests()
                 .frame(minWidth: 700, idealWidth: 900, minHeight: 700, idealHeight: 1000)
         }
         .sheet(isPresented: $isShowingBarcode) {
             BarcodeFullScreenView(receiptID: receipt.id)
+                .closesForRequests()
                 .frame(minWidth: 480, minHeight: 420)
         }
         #endif

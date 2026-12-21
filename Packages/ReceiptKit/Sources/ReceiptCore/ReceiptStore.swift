@@ -395,18 +395,25 @@ public actor ReceiptStore: ModelActor {
         try newestFirst().prefix(limit).map(ReceiptRecord.init)
     }
 
-    /// What to show for a phrase typed or spoken to Find Receipt. If the phrase as given
-    /// matches nothing, tries once more without filler words, since "Which receipt?" tends to
-    /// be answered "the Target receipt". `.list` carries the text that found its receipts.
+    /// What to show for a phrase typed or spoken to Find Receipt. "Which receipt?" tends to
+    /// be answered "the Target receipt", so filler words count only on receipts that have them
+    /// in the store name, tags or notes ("The Home Depot"). In the recognized text they mean
+    /// nothing: many receipts print "keep this receipt". If no receipt has them, the phrase is
+    /// tried without them. `.list` carries the text that found its receipts.
     public func find(text: String) async throws -> FindResult {
         let phrase = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        if let result = try result(for: phrase) { return result }
         let words = phrase.split(whereSeparator: \.isWhitespace).map(String.init)
-        let telling = words.filter { !Self.fillerWords.contains($0.lowercased()) }
-        if telling.count < words.count, let result = try result(for: telling.joined(separator: " ")) {
-            return result
-        }
-        return .list(phrase)
+        let fillers = Set(words.map { $0.lowercased() }).intersection(Self.fillerWords)
+        let asGiven = try matches(phrase).filter { fillers.isSubset(of: Self.writtenWords(of: $0)) }
+        if let result = Self.result(asGiven, for: phrase) { return result }
+        let telling = words.filter { !fillers.contains($0.lowercased()) }.joined(separator: " ")
+        return Self.result(try matches(telling), for: telling) ?? .list(phrase)
+    }
+
+    /// The whole words of the store name, tags and notes, lowercased.
+    private static func writtenWords(of receipt: Receipt) -> Set<String> {
+        let text = ([receipt.merchantName ?? "", receipt.notes ?? ""] + receipt.tagNames).joined(separator: " ")
+        return Set(text.lowercased().split(whereSeparator: { !$0.isLetter && !$0.isNumber }).map(String.init))
     }
 
     private static let fillerWords: Set<String> = [
@@ -414,8 +421,7 @@ public actor ReceiptStore: ModelActor {
     ]
 
     /// Nil when nothing matches.
-    private func result(for text: String) throws -> FindResult? {
-        let found = try matches(text)
+    private static func result(_ found: [Receipt], for text: String) -> FindResult? {
         guard let first = found.first else { return nil }
         return found.count == 1 ? .open(first.id) : .list(text)
     }

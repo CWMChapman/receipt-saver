@@ -38,11 +38,16 @@ nonisolated struct ReceiptEntity: AppEntity, IndexedEntity {
         ReceiptSummary.subtitle(for: record, locale: .current, timeZone: .current)
     }
 
+    /// The Shortcuts picker shows no image when given the file's URL.
+    private var thumbnail: Data? {
+        thumbnailURL.flatMap { try? Data(contentsOf: $0) }
+    }
+
     var displayRepresentation: DisplayRepresentation {
         DisplayRepresentation(
             title: "\(title)",
             subtitle: subtitle.isEmpty ? nil : "\(subtitle)",
-            image: thumbnailURL.map { DisplayRepresentation.Image(url: $0) } ?? .init(systemName: "doc.text"))
+            image: thumbnail.map { DisplayRepresentation.Image(data: $0) } ?? .init(systemName: "doc.text"))
     }
 
     /// What Spotlight indexes.
