@@ -44,8 +44,17 @@ public struct TextRecognizer: Sendable {
         request.usesLanguageCorrection = true
         let observations = try await request.perform(on: page)
         return rows(observations.compactMap { observation in
-            observation.topCandidates(1).first.map { Piece(text: $0.string, observation: observation) }
+            best(of: observation.topCandidates(5).map { ($0.string, $0.confidence) })
+                .map { Piece(text: $0, observation: observation) }
         })
+    }
+
+    /// Vision's first reading, unless it is unsure of it and another one is a known store's
+    /// name: a logo's artwork is easily read as an extra letter.
+    static func best(of candidates: [(text: String, confidence: Float)]) -> String? {
+        guard let first = candidates.first else { return nil }
+        guard first.confidence < 0.5 else { return first.text }
+        return candidates.first { KnownStores.contains($0.text) }?.text ?? first.text
     }
 
     /// One piece of text Vision found. Coordinates are normalized to the page, with the origin

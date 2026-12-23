@@ -43,6 +43,21 @@ private enum FakeError: Error { case boom }
         #expect(out.currencyCode == "DKK")
     }
 
+    // The model sometimes leaves out the street.
+    @Test func chainTakesTheFullerAddress() async throws {
+        func address(_ primary: String, _ fallback: String) async throws -> String? {
+            try await ChainedExtractor(
+                primary: FakeExtractor(result: ExtractedFieldValues(merchantAddress: primary)),
+                fallback: FakeExtractor(result: ExtractedFieldValues(merchantAddress: fallback))
+            ).extract(from: "x").merchantAddress
+        }
+        #expect(try await address("1000 København", "Eksempelvej 10, 1000 KØBENHAVN") == "Eksempelvej 10, 1000 KØBENHAVN")
+        #expect(try await address("Eksempelvej 10, 1000 København", "1000 København") == "Eksempelvej 10, 1000 København")
+        #expect(try await address("Eksempelvej 10, 1000 København", "Andenvej 2, 2000 Frederiksberg") == "Eksempelvej 10, 1000 København")
+        // The same address: the model's spelling stays.
+        #expect(try await address("Eksempelvej 10, 1000 København", "EKSEMPELVEJ 10 1000 KØBENHAVN") == "Eksempelvej 10, 1000 København")
+    }
+
     @Test func chainReturnsPrimaryWhenFallbackThrows() async throws {
         let primary = ExtractedFieldValues(merchantName: "A")
         let chain = ChainedExtractor(primary: FakeExtractor(result: primary), fallback: FakeExtractor(result: nil))
