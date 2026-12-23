@@ -19,6 +19,16 @@ import Testing
         return zip(a.corners, b.corners).allSatisfy { hypot($0.x - $1.x, $0.y - $1.y) < 0.5 }
     }
 
+    /// Enough lines within the outline that one elsewhere is a small share.
+    private var inside: [ReceiptCropper.Outline] { lines(9, at: 350...500) }
+
+    private func lines(_ count: Int, at x: ClosedRange<Double>) -> [ReceiptCropper.Outline] {
+        (0..<count).map { i in
+            let y = 300 + 50 * Double(i)
+            return box(x, y...(y + 20))
+        }
+    }
+
     @Test func movesOutByTheMargin() {
         #expect(isClose(box(300...600, 200...800).expanded(toInclude: [box(350...500, 400...420)], in: size),
                         box(290...610, 190...810)))
@@ -38,8 +48,42 @@ import Testing
     }
 
     @Test func ignoresTextElsewhere() {
-        #expect(isClose(box(300...600, 200...800).expanded(toInclude: [box(50...200, 400...420)], in: size),
+        #expect(isClose(box(300...600, 200...800).expanded(toInclude: [box(50...200, 400...420)] + inside, in: size),
                         box(290...610, 190...810)))
+    }
+
+    // The outline can stop at something lying across the receipt, or below a printed header.
+    @Test func takesInLinesAboveAndBelow() {
+        #expect(isClose(
+            box(300...600, 200...800).expanded(toInclude: inside + [box(350...500, 820...840), box(350...500, 860...880)], in: size),
+            box(290...610, 190...890)))
+        // Too far to be sure of what is in between.
+        #expect(box(300...600, 200...800).expanded(toInclude: inside + [box(350...500, 960...980)], in: size) == nil)
+    }
+
+    @Test func givesUpWhenMuchTextIsElsewhere() {
+        #expect(box(300...600, 200...800).expanded(toInclude: inside + lines(5, at: 700...900), in: size) == nil)
+    }
+
+    @Test func givesUpWhenABarcodeIsElsewhere() {
+        #expect(box(300...600, 200...800).expanded(toInclude: inside, barcodes: [box(700...900, 300...400)], in: size) == nil)
+        #expect(isClose(box(300...600, 200...800).expanded(toInclude: inside, barcodes: [box(350...500, 300...400)], in: size),
+                        box(290...610, 190...810)))
+    }
+
+    @Test func onlyARectangleSeenAtAnAngleIsPlausible() {
+        #expect(box(300...600, 200...800).isPlausible)
+        var shape = box(300...600, 200...800)
+        shape.topLeft.x = 440
+        shape.topRight.x = 520
+        #expect(!shape.isPlausible)
+        shape = box(300...600, 200...800)
+        shape.topRight.y = 1300
+        #expect(!shape.isPlausible)
+        // Found around a page and a smaller receipt below it.
+        shape = .init(topLeft: .init(x: 162, y: 2325), topRight: .init(x: 1650, y: 2325),
+                      bottomRight: .init(x: 1650, y: 1228), bottomLeft: .init(x: 350, y: 150))
+        #expect(!shape.isPlausible)
     }
 
     @Test func givesUpWhenTooMuchIsOutside() {
@@ -98,6 +142,47 @@ import Testing
         let lines = try await TextRecognizer().recognize([cropped]).components(separatedBy: "\n")
         #expect(lines.first == "KIOSKEN", "\(lines)")
         #expect(lines.contains("TOTAL 420,00"), "\(lines)")
+    }
+
+    /// The receipt upright, with something else in the photo.
+    private func photo(receiptAt frame: CGRect, sideways: Bool = false, with extra: (CGContext) -> Void) throws -> CGImage {
+        var receipt = CIImage(cgImage: try receipt())
+        if sideways { receipt = receipt.oriented(.left) }
+        let image = try #require(CIContext().createCGImage(receipt, from: receipt.extent))
+        return try bitmap(1800, 2400, 0.25) { context in
+            context.draw(image, in: frame)
+            extra(context)
+        }
+    }
+
+    private func text(of image: CGImage) async throws -> String { try await TextRecognizer().recognize([image]) }
+
+    // A phone or a card lying across the receipt splits it in two.
+    @Test(arguments: [1300.0, 1700, 1850]) func objectAcrossTheReceiptLosesNothing(y: Double) async throws {
+        let photo = try photo(receiptAt: CGRect(x: 500, y: 400, width: 800, height: 1714)) { context in
+            context.setFillColor(CGColor(red: 0.1, green: 0.1, blue: 0.1, alpha: 1))
+            context.fill(CGRect(x: 300, y: y, width: 1200, height: 120))
+        }
+        let result = try await text(of: await ReceiptCropper().crop(photo))
+        #expect(result.contains("KIOSKEN") && result.contains("TOTAL"), "\(result)")
+    }
+
+    // Another printed page above a receipt lying sideways.
+    @Test func anotherDocumentDoesNotReplaceTheReceipt() async throws {
+        let photo = try photo(receiptAt: CGRect(x: 200, y: 200, width: 1400, height: 653), sideways: true) { context in
+            context.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: 1))
+            context.fill(CGRect(x: 300, y: 1000, width: 1200, height: 1300))
+            for i in 0..<18 {
+                let attributes = [kCTFontAttributeName: CTFontCreateWithName("Menlo" as CFString, 36, nil)]
+                let string = CFAttributedStringCreate(nil, "Another page, line \(i)" as CFString, attributes as CFDictionary)!
+                context.textPosition = CGPoint(x: 380, y: 2200 - 65 * Double(i))
+                CTLineDraw(CTLineCreateWithAttributedString(string), context)
+            }
+        }
+        let cropped = await ReceiptCropper().crop(photo)
+        // Either the receipt alone, upright, or everything.
+        let result = try await text(of: cropped)
+        #expect(result.contains("KIOSKEN") || cropped.width == photo.width, "\(cropped.width)x\(cropped.height) \(result)")
     }
 
     @Test func nothingToCropKeepsTheImage() async throws {

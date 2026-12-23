@@ -98,7 +98,7 @@ struct ReceiptListView: View {
             }
         }
         .safeAreaInset(edge: .bottom) {
-            if window.isImportingPhotos {
+            if window.photoImports > 0 {
                 HStack(spacing: 8) {
                     ProgressView().controlSize(.small)
                     Text("Importing photos…")

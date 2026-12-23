@@ -34,7 +34,10 @@ Vision's document segmentation was tried on composites: a made-up receipt in fiv
 
 - Use the outline only with a confidence of at least 0.6 and an area of 3–85% of the photo. Above that the photo is already as good as cropped.
 - Move each edge out by 1% of the photo's longer side, and further where a line of text or a barcode crosses it, to take in all of it plus that margin. If an edge would have to move more than 15% of the longer side, keep the whole photo.
-- Text entirely outside the outline is ignored: it is something else on the table.
+- Lines above or below the outline, in its column, belong to the receipt too: the outline can stop at something lying across it or at a printed header. The crop takes them in, or the whole photo is kept if they are too far away.
+- An outline that can't be a rectangle seen at an angle (a corner outside 60–120°, or opposite sides differing by more than 2.5×) is around several things: keep the whole photo.
+- Keep the whole photo too if a barcode, or more than a fifth of the text (and at least three pieces), is elsewhere in it: the outline may be around the wrong thing. A word or two on the table is ignored.
+- Known limit: a logo or handwriting outside the outline isn't recognized as text and can be cut off.
 - Where the crop reaches past the photo's own edge, it is filled with white.
 - Any failure keeps the whole photo.
 

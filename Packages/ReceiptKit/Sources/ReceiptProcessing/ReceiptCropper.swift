@@ -6,7 +6,8 @@ import Vision
 /// Cuts a receipt out of a photo and straightens it, like the document scanner does.
 ///
 /// Only the result is kept, so when in doubt the photo stays as it is: if no outline is
-/// clearly found, if the receipt already fills the photo, or if a crop would lose text or a barcode.
+/// clearly found, if the receipt already fills the photo, or if text or a barcode outside the
+/// outline may belong to the receipt. A logo or handwriting outside it can't be recognized.
 public struct ReceiptCropper: Sendable {
     /// The least confidence in an outline to act on it.
     private static let minimumConfidence: Float = 0.6
@@ -22,14 +23,21 @@ public struct ReceiptCropper: Sendable {
         guard let document = try? await DetectDocumentSegmentationRequest().perform(on: photo),
               document.confidence >= Self.minimumConfidence else { return photo }
         let outline = Outline(document, in: size)
-        guard Self.area.contains(outline.area / (size.width * size.height)) else { return photo }
+        guard outline.isPlausible, Self.area.contains(outline.area / (size.width * size.height)) else { return photo }
 
         var request = RecognizeTextRequest()
         request.recognitionLevel = .accurate
-        guard let text = try? await request.perform(on: photo).map({ Outline($0, in: size) }),
-              let barcodes = try? await DetectBarcodesRequest().perform(on: photo).map({ Outline($0, in: size) }),
-              let expanded = outline.expanded(toInclude: text + barcodes, in: size) else { return photo }
-        return expanded.turned(toRead: text).cut(from: photo) ?? photo
+        guard let observations = try? await request.perform(on: photo),
+              let barcodes = try? await DetectBarcodesRequest().perform(on: photo).map({ Outline($0, in: size) })
+        else { return photo }
+        let text = observations
+            // The grain of a table is sometimes read as a letter.
+            .filter { ($0.topCandidates(1).first?.string.filter { $0.isLetter || $0.isNumber }.count ?? 0) > 1 }
+            .map { Outline($0, in: size) }
+        // Only the receipt's own text tells which way up it is.
+        return outline.turned(toRead: text.filter { outline.contains($0.center) })
+            .expanded(toInclude: text, barcodes: barcodes, in: size)?
+            .cut(from: photo) ?? photo
     }
 
     /// Four corners in pixels, with the origin at the bottom left of the photo.
@@ -47,17 +55,42 @@ public struct ReceiptCropper: Sendable {
             return abs((0..<4).reduce(0) { $0 + c[$1].x * c[($1 + 1) % 4].y - c[($1 + 1) % 4].x * c[$1].y }) / 2
         }
 
-        /// This outline with every edge moved out by a margin, and further where a line of
-        /// text crosses it: on crumpled paper the outline can run through the print. Text that
-        /// is entirely outside is something else on the table. Nil if an edge would have to
-        /// move so far that the outline is probably wrong.
-        func expanded(toInclude text: [Outline], in size: CGSize) -> Outline? {
+        var center: CGPoint {
+            CGPoint(x: corners.reduce(0) { $0 + $1.x } / 4, y: corners.reduce(0) { $0 + $1.y } / 4)
+        }
+
+        /// Whether this can be a rectangle seen at an angle. An outline around two things
+        /// lying next to each other usually can't.
+        var isPlausible: Bool {
+            let c = corners
+            let sides = (0..<4).map { hypot(c[($0 + 1) % 4].x - c[$0].x, c[($0 + 1) % 4].y - c[$0].y) }
+            guard let shortest = sides.min(), shortest > 0 else { return false }
+            let ratios = [sides[0] / sides[2], sides[1] / sides[3]]
+            guard ratios.allSatisfy({ (0.4...2.5).contains($0) }) else { return false }
+            return (0..<4).allSatisfy { i in
+                let before = c[(i + 3) % 4], after = c[(i + 1) % 4]
+                let dot = (before.x - c[i].x) * (after.x - c[i].x) + (before.y - c[i].y) * (after.y - c[i].y)
+                // Between 60° and 120°. Even a receipt photographed at 55° stays within 76–103°.
+                return abs(dot / (sides[(i + 3) % 4] * sides[i])) < 0.5
+            }
+        }
+
+        /// This outline, whose top is the receipt's top, with every edge moved out by a margin
+        /// and further to take in text and barcodes that belong to the receipt: what crosses an
+        /// edge, since on crumpled paper the outline can run through the print, and lines above
+        /// or below, since it can stop at a printed header or at something lying across.
+        ///
+        /// Nil if an edge would have to move too far for that, or if there is so much elsewhere
+        /// in the photo that the outline may be around the wrong thing.
+        func expanded(toInclude text: [Outline], barcodes: [Outline] = [], in size: CGSize) -> Outline? {
             let margin = 0.01 * max(size.width, size.height)
             let limit = 0.15 * max(size.width, size.height)
             var offsets = [Double](repeating: margin, count: 4)
-            var remaining = text
+            var remaining = text + barcodes
             // Taking in one piece of a line can bring the next piece within reach.
-            while let i = remaining.firstIndex(where: { $0.crosses(self, movedOutBy: offsets) }) {
+            while let i = remaining.firstIndex(where: {
+                $0.crosses(self, movedOutBy: offsets) || isAboveOrBelow($0, offsets: offsets)
+            }) {
                 let piece = remaining.remove(at: i)
                 for edge in 0..<4 {
                     let farthest = piece.corners.map { distance(of: $0, outsideEdge: edge) }.max() ?? 0
@@ -65,7 +98,19 @@ public struct ReceiptCropper: Sendable {
                 }
                 if offsets.contains(where: { $0 > limit }) { return nil }
             }
+            guard !remaining.contains(where: barcodes.contains) else { return nil }
+            // A word or two on the table is fine.
+            guard remaining.count < 3 || Double(remaining.count) <= 0.2 * Double(text.count) else { return nil }
             return movedOut(by: offsets)
+        }
+
+        func contains(_ point: CGPoint) -> Bool {
+            (0..<4).allSatisfy { distance(of: point, outsideEdge: $0) <= 0 }
+        }
+
+        /// Whether the middle of `piece` is between the left and right edges, at any height.
+        private func isAboveOrBelow(_ piece: Outline, offsets: [Double]) -> Bool {
+            [1, 3].allSatisfy { distance(of: piece.center, outsideEdge: $0) <= offsets[$0] }
         }
 
         /// Whether the middle line of this piece of text is partly within `outline`.
@@ -134,7 +179,10 @@ public struct ReceiptCropper: Sendable {
             filter.bottomRight = bottomRight
             filter.bottomLeft = bottomLeft
             guard let output = filter.outputImage, !output.extent.isInfinite, !output.extent.isEmpty else { return nil }
-            return CIContext().createCGImage(output, from: output.extent.integral)
+            // A steep angle can stretch the result well beyond the photo's own size.
+            let scale = min(1, Double(max(photo.width, photo.height)) / max(output.extent.width, output.extent.height))
+            let scaled = output.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
+            return CIContext().createCGImage(scaled, from: scaled.extent.integral)
         }
     }
 }

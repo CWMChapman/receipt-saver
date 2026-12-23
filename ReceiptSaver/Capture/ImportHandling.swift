@@ -198,11 +198,12 @@ extension WindowState {
     }
 
     /// Imports each photo as one receipt, cropped to the receipt where its edges are clear,
-    /// and selects the last one in this window. Photos that can't be loaded are skipped and
+    /// and selects the last one in this window unless something else was opened meanwhile. Photos that can't be loaded are skipped and
     /// counted in `lastError`.
     func ingest(photos items: [PhotosPickerItem], in app: AppModel) async {
-        isImportingPhotos = true
-        defer { isImportingPhotos = false }
+        photoImports += 1
+        defer { photoImports -= 1 }
+        let previousSelection = selection
         var failures = 0
         var last: UUID?
         for item in items {
@@ -219,10 +220,13 @@ extension WindowState {
                 failures += 1
                 continue
             }
-            last = await app.ingest(pages: [page]) ?? last
+            if let id = await app.ingest(pages: [page]) { last = id } else { failures += 1 }
         }
-        // Only now: on iPhone this leaves the list, where the progress is shown.
-        if let last { selection = last }
+        // Only now: on iPhone this leaves the list, where the progress is shown. Not if another
+        // receipt was opened meanwhile, or a sheet: it would close, and lose what was typed in it.
+        if let last, selection == previousSelection, openSheets == openPhotosPickers, !hasUnsavedEdits {
+            selection = last
+        }
         if failures > 0 {
             app.lastError = String(localized: "^[\(failures) photo](inflect: true) couldn't be imported.")
         }
@@ -293,10 +297,12 @@ private struct ReceiptCaptureModifier: ViewModifier {
             // tells when it has finished closing. Until then the scanner or importer wouldn't open.
             .onChange(of: window.isPhotosPickerPresented) { _, isPresented in
                 if isPresented {
+                    window.openPhotosPickers += 1
                     window.openSheets += 1
                 } else {
                     Task {
                         try? await Task.sleep(for: .seconds(1))
+                        window.openPhotosPickers -= 1
                         window.openSheets -= 1
                     }
                 }

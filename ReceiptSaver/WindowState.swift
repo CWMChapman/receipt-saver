@@ -23,9 +23,11 @@ final class WindowState {
     var isImporterPresented = false
     /// Presents the photo picker.
     var isPhotosPickerPresented = false
-    /// Photos chosen in the picker are being loaded, which can take a while from iCloud.
-    var isImportingPhotos = false
-    /// How many sheets and covers marked `closesForRequests()` are open.
+    /// How many batches of photos are being loaded, which can take a while from iCloud.
+    var photoImports = 0
+    /// How many of `openSheets` are the photo picker, open or still closing.
+    var openPhotosPickers = 0
+    /// How many sheets and covers are open: those marked `closesForRequests()` and the photo picker.
     var openSheets = 0
     /// Tells them to close, because a request is waiting.
     private(set) var sheetsShouldClose = false
