@@ -6,7 +6,7 @@ import Vision
 /// Cuts a receipt out of a photo and straightens it, like the document scanner does.
 ///
 /// Only the result is kept, so when in doubt the photo stays as it is: if no outline is
-/// clearly found, if the receipt already fills the photo, or if a crop would lose text.
+/// clearly found, if the receipt already fills the photo, or if a crop would lose text or a barcode.
 public struct ReceiptCropper: Sendable {
     /// The least confidence in an outline to act on it.
     private static let minimumConfidence: Float = 0.6
@@ -27,7 +27,8 @@ public struct ReceiptCropper: Sendable {
         var request = RecognizeTextRequest()
         request.recognitionLevel = .accurate
         guard let text = try? await request.perform(on: photo).map({ Outline($0, in: size) }),
-              let expanded = outline.expanded(toInclude: text, in: size) else { return photo }
+              let barcodes = try? await DetectBarcodesRequest().perform(on: photo).map({ Outline($0, in: size) }),
+              let expanded = outline.expanded(toInclude: text + barcodes, in: size) else { return photo }
         return expanded.turned(toRead: text).cut(from: photo) ?? photo
     }
 

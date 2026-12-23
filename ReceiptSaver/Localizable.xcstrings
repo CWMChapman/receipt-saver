@@ -36,6 +36,9 @@
     "^[%lld file](inflect: true) couldn't be imported." : {
 
     },
+    "^[%lld photo](inflect: true) couldn't be imported." : {
+
+    },
     "A date you set here isn't changed by the store's return window. Turn it off to stop tracking a return." : {
 
     },
@@ -105,6 +108,9 @@
 
     },
     "Choose a receipt to see its details." : {
+
+    },
+    "Choose from Photos" : {
 
     },
     "Close Barcode" : {
@@ -204,6 +210,9 @@
 
     },
     "Import Receipts…" : {
+
+    },
+    "Importing photos…" : {
 
     },
     "Importing…" : {

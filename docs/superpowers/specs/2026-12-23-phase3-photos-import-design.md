@@ -33,7 +33,7 @@ A receipt that was photographed instead of scanned should get into the app witho
 Vision's document segmentation was tried on composites: a made-up receipt in five positions on four surfaces, and four real scans in two positions. It found the outline in all 28. It found nothing in a screenshot, an empty table, or a flat image of a receipt. But on a crumpled receipt the outline cut off the left edge, with the start of the date.
 
 - Use the outline only with a confidence of at least 0.6 and an area of 3–85% of the photo. Above that the photo is already as good as cropped.
-- Move each edge out by 1% of the photo's longer side, and further where a line of text crosses it, to take in the whole line plus that margin. If an edge would have to move more than 15% of the longer side, keep the whole photo.
+- Move each edge out by 1% of the photo's longer side, and further where a line of text or a barcode crosses it, to take in all of it plus that margin. If an edge would have to move more than 15% of the longer side, keep the whole photo.
 - Text entirely outside the outline is ignored: it is something else on the table.
 - Where the crop reaches past the photo's own edge, it is filled with white.
 - Any failure keeps the whole photo.

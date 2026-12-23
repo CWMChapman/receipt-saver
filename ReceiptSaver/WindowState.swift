@@ -21,6 +21,10 @@ final class WindowState {
     var isScannerPresented = false
     /// Presents the file importer.
     var isImporterPresented = false
+    /// Presents the photo picker.
+    var isPhotosPickerPresented = false
+    /// Photos chosen in the picker are being loaded, which can take a while from iCloud.
+    var isImportingPhotos = false
     /// How many sheets and covers marked `closesForRequests()` are open.
     var openSheets = 0
     /// Tells them to close, because a request is waiting.
@@ -46,6 +50,11 @@ final class WindowState {
     /// Import (toolbar, ⌘I).
     func importReceipts() {
         isImporterPresented = true
+    }
+
+    /// Choose from Photos (toolbar, ⇧⌘I).
+    func choosePhotos() {
+        isPhotosPickerPresented = true
     }
 
     /// Asks for confirmation of deleting `id`, or the selection if nil.

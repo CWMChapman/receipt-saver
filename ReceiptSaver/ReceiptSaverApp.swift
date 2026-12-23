@@ -99,6 +99,12 @@ struct ReceiptCommands: Commands {
             .keyboardShortcut("i", modifiers: .command)
             .disabled(window == nil)
 
+            Button("Choose from Photos") {
+                window?.choosePhotos()
+            }
+            .keyboardShortcut("i", modifiers: [.command, .shift])
+            .disabled(window == nil)
+
             Divider()
 
             Button("Delete", role: .destructive) {

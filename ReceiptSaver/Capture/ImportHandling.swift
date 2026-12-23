@@ -1,8 +1,10 @@
 import CoreGraphics
 import Foundation
 import ImageIO
+import PhotosUI
 import SwiftUI
 import UniformTypeIdentifiers
+import ReceiptProcessing
 
 // MARK: - Page loading (off the main actor)
 
@@ -195,6 +197,37 @@ extension WindowState {
         Self.report(failures: failures, truncated: truncated, in: app)
     }
 
+    /// Imports each photo as one receipt, cropped to the receipt where its edges are clear,
+    /// and selects the last one in this window. Photos that can't be loaded are skipped and
+    /// counted in `lastError`.
+    func ingest(photos items: [PhotosPickerItem], in app: AppModel) async {
+        isImportingPhotos = true
+        defer { isImportingPhotos = false }
+        var failures = 0
+        var last: UUID?
+        for item in items {
+            // Unlike a file's, a photo's type is known to be an image.
+            guard let data = try? await item.loadTransferable(type: Data.self) else {
+                failures += 1
+                continue
+            }
+            let page = await Task.detached(priority: .userInitiated) { () -> CGImage? in
+                guard let photo = try? pages(fromData: data, contentType: .image).first else { return nil }
+                return await ReceiptCropper().crop(photo)
+            }.value
+            guard let page else {
+                failures += 1
+                continue
+            }
+            last = await app.ingest(pages: [page]) ?? last
+        }
+        // Only now: on iPhone this leaves the list, where the progress is shown.
+        if let last { selection = last }
+        if failures > 0 {
+            app.lastError = String(localized: "^[\(failures) photo](inflect: true) couldn't be imported.")
+        }
+    }
+
     /// One message for unreadable files and for files cut at `ImportLimits.maxPages`.
     private static func report(failures: Int, truncated: Bool, in app: AppModel) {
         var messages: [String] = []
@@ -231,7 +264,7 @@ extension WindowState {
 
 extension View {
     /// Attaches this window's capture UI: the document scanner (iPhone and iPad), the file
-    /// importer, and on the Mac, Import from iPhone (Continuity Camera).
+    /// importer, the photo picker, and on the Mac, Import from iPhone (Continuity Camera).
     func receiptCapture(window: WindowState, app: AppModel) -> some View {
         modifier(ReceiptCaptureModifier(window: window, app: app))
     }
@@ -245,9 +278,32 @@ extension View {
 private struct ReceiptCaptureModifier: ViewModifier {
     @Bindable var window: WindowState
     let app: AppModel
+    @State private var chosenPhotos: [PhotosPickerItem] = []
 
     func body(content: Content) -> some View {
         content
+            .photosPicker(isPresented: $window.isPhotosPickerPresented, selection: $chosenPhotos, matching: .images)
+            .onChange(of: chosenPhotos) { _, photos in
+                guard !photos.isEmpty else { return }
+                // So that choosing the same photos again counts as a change.
+                chosenPhotos = []
+                Task { await window.ingest(photos: photos, in: app) }
+            }
+            // The picker isn't our view, so it can't be marked `closesForRequests()`, and nothing
+            // tells when it has finished closing. Until then the scanner or importer wouldn't open.
+            .onChange(of: window.isPhotosPickerPresented) { _, isPresented in
+                if isPresented {
+                    window.openSheets += 1
+                } else {
+                    Task {
+                        try? await Task.sleep(for: .seconds(1))
+                        window.openSheets -= 1
+                    }
+                }
+            }
+            .onChange(of: window.sheetsShouldClose) { _, shouldClose in
+                if shouldClose { window.isPhotosPickerPresented = false }
+            }
             #if os(iOS)
             .fullScreenCover(isPresented: $window.isScannerPresented) {
                 DocumentScannerView { pages in
