@@ -25,6 +25,33 @@ private func renderImage(_ text: String?, width: Int = 800, height: Int = 200) t
     return try #require(context.makeImage())
 }
 
+/// A made-up receipt, turned by `tilt` degrees.
+private func renderReceipt(_ lines: [(label: String, amount: String)], tilt: Double) throws -> CGImage {
+    let context = try #require(CGContext(
+        data: nil, width: 900, height: 1200, bitsPerComponent: 8, bytesPerRow: 0,
+        space: CGColorSpaceCreateDeviceRGB(),
+        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+    context.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: 1))
+    context.fill(CGRect(x: 0, y: 0, width: 900, height: 1200))
+    context.translateBy(x: 450, y: 600)
+    context.rotate(by: tilt * .pi / 180)
+    context.translateBy(x: -450, y: -600)
+    func draw(_ text: String, x: Double, y: Double, size: Double = 28) {
+        let attributes = [kCTFontAttributeName: CTFontCreateWithName("Menlo" as CFString, size, nil)]
+        let string = CFAttributedStringCreate(nil, text as CFString, attributes as CFDictionary)!
+        context.textPosition = CGPoint(x: x, y: y)
+        CTLineDraw(CTLineCreateWithAttributedString(string), context)
+    }
+    draw("KIOSKEN", x: 330, y: 1100, size: 50)
+    draw("Eksempelvej 10", x: 300, y: 1040)
+    draw("1000 København", x: 300, y: 1000)
+    for (i, line) in lines.enumerated() {
+        draw(line.label, x: 80, y: 900 - 42 * Double(i))
+        draw(line.amount, x: 740, y: 900 - 42 * Double(i))
+    }
+    return try #require(context.makeImage())
+}
+
 @Suite struct TextRecognizerTests {
     @Test func recognizesRenderedText() async throws {
         let text = try await TextRecognizer().recognize([renderImage("TOTAL 42.18")])
@@ -104,6 +131,25 @@ private func renderImage(_ text: String?, width: Int = 800, height: Int = 200) t
             piece("9,99-", x: 0.83...0.95, y: 0.6339, height: 0.0226),
             piece("RABAT", x: 0.13...0.25, y: 0.6148, height: 0.0177, slope: 0.020),
         ]) == ["EKSEMPELVEJ 10", "1000 KØBENHAVN", "JULEØL 50 CL 39,95", "RABAT 9,99-"])
+    }
+
+    // Vision reports an angle of 0 for much of the text on a slightly tilted page.
+    @Test(arguments: [-4.0, -3, -2, 0, 2, 3, 4]) func tiltedAmountsStayWithTheirLabels(tilt: Double) async throws {
+        let lines = [("KAFFE", "25,00"), ("BOLLE MED OST", "35,00"), ("MOMS", "12,00"), ("RABAT", "5,00-"),
+                     ("TOTAL", "60,00"), ("KONTANT", "100,00"), ("RETUR", "40,00")]
+        let rows = try await TextRecognizer().recognize([renderReceipt(lines, tilt: tilt)]).components(separatedBy: "\n")
+        for (label, amount) in lines {
+            #expect(rows.contains("\(label) \(amount)"), "\(rows)")
+        }
+    }
+
+    // A speck between a label and its amount doesn't come between them.
+    @Test func speckDoesNotSplitARow() {
+        #expect(TextRecognizer.rows([
+            piece("TOTAL", x: 0.1...0.3, y: 0.5, height: 0.02),
+            piece(".", x: 0.4...0.41, y: 0.501, height: 0.004),
+            piece("45,00", x: 0.75...0.9, y: 0.506, height: 0.02),
+        ]) == ["TOTAL . 45,00"])
     }
 
     // Two pieces printed one above the other never join, however tight the lines.

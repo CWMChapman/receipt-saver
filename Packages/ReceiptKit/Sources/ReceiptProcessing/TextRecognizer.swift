@@ -81,16 +81,28 @@ public struct TextRecognizer: Sendable {
     /// amount can be level with the label of the next row. So each piece joins the row whose
     /// last piece, followed along the local slope of the text, comes closest to it.
     static func rows(_ pieces: [Piece]) -> [String] {
+        guard !pieces.isEmpty else { return [] }
+        let lineHeight = pieces.map(\.height).sorted()[pieces.count / 2]
+        var slopes: [Int: Double] = [:]
+        /// The slope near `y`, worked out once per half line.
+        func slope(at y: Double) -> Double {
+            let step = max(lineHeight / 2, 0.001)
+            let key = Int((y / step).rounded())
+            if let known = slopes[key] { return known }
+            let slope = localSlope(at: Double(key) * step, in: pieces, lineHeight: lineHeight)
+            slopes[key] = slope
+            return slope
+        }
+
         var rows: [[Piece]] = []
         for piece in pieces.sorted(by: { $0.left.x < $1.left.x }) {
             /// How far off the row's line this piece is; nil if it isn't on it.
             func distance(from row: [Piece]) -> Double? {
                 let last = row[row.count - 1]
-                // Pieces one above the other are on different rows.
-                guard piece.left.x > last.right.x - 0.1 * min(piece.width, last.width) else { return nil }
-                let slope = localSlope(at: (piece.midY + last.midY) / 2, in: pieces)
-                let off = abs(piece.midY - (last.midY + slope * (piece.midX - last.midX)))
-                return off <= 0.6 * min(piece.height, last.height) ? off : nil
+                guard piece.isRight(of: last) else { return nil }
+                let off = piece.distance(from: last, slope: slope(at: (piece.midY + last.midY) / 2))
+                // The row's tallest piece, so that a speck doesn't end the row.
+                return off <= 0.6 * min(piece.height, row.map(\.height).max() ?? 0) ? off : nil
             }
             let nearest = rows.indices
                 .compactMap { i in distance(from: rows[i]).map { (row: i, distance: $0) } }
@@ -101,26 +113,57 @@ public struct TextRecognizer: Sendable {
         return rows
             .map { row in
                 let first = row[0]
-                let slope = localSlope(at: first.midY, in: pieces)
-                return (y: first.midY + slope * (0.5 - first.midX), text: row.map(\.text).joined(separator: " "))
+                return (y: first.midY + slope(at: first.midY) * (0.5 - first.midX),
+                        text: row.map(\.text).joined(separator: " "))
             }
             .sorted { $0.y > $1.y }
             .map(\.text)
     }
 
-    /// The typical slope of the text within a few lines of `y`: the median, counting each piece
-    /// by its width, because the angle of a short piece is unreliable and logos and slogans
-    /// are sometimes set at an angle.
-    private static func localSlope(at y: Double, in pieces: [Piece]) -> Double {
-        let lineHeight = pieces.map(\.height).sorted()[pieces.count / 2]
-        let nearby = pieces.filter { abs($0.midY - y) <= 6 * lineHeight }.sorted { $0.slope < $1.slope }
-        let half = nearby.reduce(0) { $0 + $1.width } / 2
+    /// The slope of the text within some lines of `y`: the one that best lines pieces up with
+    /// others to their right. Lining labels up with the amounts one row off can look almost as
+    /// good, so the angles Vision reports count a little too. They can't be used alone: on
+    /// slightly tilted text many of them are 0.
+    private static func localSlope(at y: Double, in pieces: [Piece], lineHeight: Double) -> Double {
+        let nearby = pieces.filter { abs($0.midY - y) <= 9 * lineHeight }
+        let reported = (medianSlope(of: nearby.isEmpty ? pieces : nearby) + medianSlope(of: pieces)) / 2
+        let pairs = nearby.map { piece in (piece, nearby.filter { $0.isRight(of: piece) }) }
+        func score(_ slope: Double) -> Double {
+            let alignment = pairs.reduce(0.0) { sum, pair in
+                sum + (pair.1.map { other in
+                    let off = other.distance(from: pair.0, slope: slope) / (0.6 * min(pair.0.height, other.height))
+                    return max(0, 1 - off * off)
+                }.max() ?? 0)
+            }
+            return alignment - 10 * abs(slope - reported)
+        }
+        // Up to about 9° on a page 4:3 high.
+        return stride(from: -60, through: 60, by: 1)
+            .map { (slope: Double($0) * 0.002, score: score(Double($0) * 0.002)) }
+            .max { $0.score < $1.score }?.slope ?? 0
+    }
+
+    /// The median of the slopes Vision reports, counting each piece by its width.
+    private static func medianSlope(of pieces: [Piece]) -> Double {
+        let half = pieces.reduce(0) { $0 + $1.width } / 2
         var width = 0.0
-        for piece in nearby {
+        for piece in pieces.sorted(by: { $0.slope < $1.slope }) {
             width += piece.width
             if width >= half { return piece.slope }
         }
         return 0
+    }
+}
+
+private extension TextRecognizer.Piece {
+    /// Pieces one above the other are not.
+    func isRight(of other: Self) -> Bool {
+        left.x > other.right.x - 0.1 * min(width, other.width)
+    }
+
+    /// How far this is above or below the line through `other` with this slope.
+    func distance(from other: Self, slope: Double) -> Double {
+        abs(midY - (other.midY + slope * (midX - other.midX)))
     }
 }
 

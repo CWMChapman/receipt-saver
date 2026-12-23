@@ -44,6 +44,10 @@ private extension ReceiptFieldsGuess {
             currencyCode: partial.currencyCode ?? nil,
             storeAddress: partial.storeAddress ?? nil)
     }
+
+    var fieldCount: Int {
+        [merchantName, purchaseDateISO, totalAmount, currencyCode, storeAddress].count { $0 != nil }
+    }
 }
 
 extension ExtractedFieldValues {
@@ -109,8 +113,9 @@ public struct ModelExtractor: FieldExtractor {
 
     static let instructions = "Extract fields from receipt text. Return nil for anything not present."
     static let maxCharacters = 6_000
-    /// The likeliest answer rather than a random one: these are facts to copy. A full answer takes about 80 tokens; the
-    /// limit is for when the model doesn't stop, which otherwise lasts minutes.
+    /// The likeliest answer rather than a random one: these are facts to copy. A full answer
+    /// takes about 80 tokens; the limit is for when the model doesn't stop, which otherwise
+    /// lasts minutes.
     private static let options = GenerationOptions(samplingMode: .greedy, maximumResponseTokens: 300)
 
     public init() {}
@@ -118,17 +123,16 @@ public struct ModelExtractor: FieldExtractor {
     /// The guess as typed values, without what the receipt's text shows to be wrong.
     static func values(from guess: ReceiptFieldsGuess, text: String) -> ExtractedFieldValues {
         var values = ExtractedFieldValues(guess: guess)
-        if let known = KnownStores.name(in: text) {
-            values.merchantName = known
-        } else if let name = values.merchantName, isItem(name, in: text) {
+        if let name = values.merchantName, name.count > 80 || isItem(name, in: text) {
             values.merchantName = nil
         }
+        // A known store settles the name's extent, but doesn't replace a different name.
+        if let known = KnownStores.name(in: text), values.merchantName.map({ KnownStores.overlap($0, known) }) ?? true {
+            values.merchantName = known
+        }
         values.merchantAddress = values.merchantAddress.flatMap(address)
-        // The model sometimes swaps day and month, or takes a digit from the time next to them.
-        let printed = HeuristicExtractor.possibleDates(in: text)
-        if let date = values.purchaseDate, !printed.isEmpty,
-           !printed.contains(where: { Calendar.current.isDate($0, inSameDayAs: date) }) {
-            values.purchaseDate = nil
+        if let date = values.purchaseDate, let correction = HeuristicExtractor.correction(of: date, in: text) {
+            values.purchaseDate = correction
         }
         // "kr" doesn't say which country's; a Danish registration number does.
         if ["NOK", "SEK"].contains(values.currencyCode), let implied = HeuristicExtractor.impliedCurrency(in: text) {
@@ -156,12 +160,19 @@ public struct ModelExtractor: FieldExtractor {
         guard case .available = model.availability else { throw Unavailable() }
         let session = LanguageModelSession(model: model, instructions: Self.instructions)
         let prompt = String(text.prefix(Self.maxCharacters))
-        // Streamed, so an answer cut off at the limit still gives the fields before the cut.
+        // Streamed, so an answer cut off at the limit still gives the fields finished before it.
         var guess = ReceiptFieldsGuess()
+        var finished = ReceiptFieldsGuess()
+        var isComplete = false
         for try await snapshot in session.streamResponse(
             to: prompt, generating: ReceiptFieldsGuess.self, options: Self.options) {
-            guess = ReceiptFieldsGuess(partial: snapshot.content)
+            let next = ReceiptFieldsGuess(partial: snapshot.content)
+            // Fields are written one at a time: a new one means the others are finished.
+            if next.fieldCount > guess.fieldCount { finished = guess }
+            guess = next
+            isComplete = snapshot.rawContent.isComplete
         }
+        if !isComplete { guess = finished }
         return Self.values(from: guess, text: text)
     }
 }

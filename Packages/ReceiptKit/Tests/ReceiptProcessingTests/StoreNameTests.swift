@@ -6,7 +6,8 @@ import ReceiptCore
 @Suite struct KnownStoresTests {
     @Test func namesOnOneLine() {
         #expect(KnownStores.name(in: "JYSK\nEksempelvej 1") == "JYSK")
-        #expect(KnownStores.name(in: "\n  Netto  \n") == "Netto")
+        #expect(KnownStores.name(in: "\n  Lidl  \n") == "Lidl")
+        #expect(KnownStores.name(in: "Velkommen til\nMENY") == "MENY")
         #expect(KnownStores.name(in: "THE HOME DEPOT\nMore saving.") == "THE HOME DEPOT")
     }
 
@@ -15,18 +16,19 @@ import ReceiptCore
         #expect(KnownStores.name(in: "Super\nBrugsen\nLidt mere omtanke\nEksempelvej 1") == "Super Brugsen")
     }
 
-    @Test func firstLineMayGoOnAfterTheName() {
-        #expect(KnownStores.name(in: "REMA 1000 Eksempelby\nEksempelvej 1") == "REMA 1000")
-        #expect(KnownStores.name(in: "JYSK A/S") == "JYSK")
-        // The longer name wins.
-        #expect(KnownStores.name(in: "COSTCO WHOLESALE\n#123") == "COSTCO WHOLESALE")
+    @Test func onlyWholeLinesNearTheTopCount() {
+        #expect(KnownStores.name(in: "Lidlbutikken") == nil)
+        #expect(KnownStores.name(in: "Salling Bank\nEksempelvej 1") == nil)
+        #expect(KnownStores.name(in: "Kaffebaren\nDu blev betjent af\nIrma") == nil)
+        #expect(KnownStores.name(in: "Føtex Food\nEksempelvej 1\nSalling") == nil)
+        #expect(KnownStores.name(in: "") == nil)
     }
 
-    @Test func onlyWholeNamesNearTheTopCount() {
-        #expect(KnownStores.name(in: "Nettobutikken") == nil)
-        #expect(KnownStores.name(in: "Eksempelkiosken\nSmager af Netto") == nil)
-        #expect(KnownStores.name(in: "Kiosken\n1\n2\n3\n4\n5\n6\n7\nNetto") == nil)
-        #expect(KnownStores.name(in: "") == nil)
+    // Chains named after an everyday word: the line may be about something else.
+    @Test func everydayWordsAreNotEnough() {
+        #expect(KnownStores.name(in: "Café Eksempel\nMagasin\nEksempeltorv 1") == nil)
+        #expect(KnownStores.name(in: "Starbucks\nTarget\n1 Main St") == nil)
+        #expect(KnownStores.name(in: "Normal\nCafé") == nil)
     }
 
     // On Danish receipts "Netto" also labels the pre-tax amount.
@@ -56,6 +58,34 @@ import ReceiptCore
         #expect(values(.init(merchantName: "Super Brugsen Lidt mere omtanke"), text).merchantName == "Super Brugsen")
     }
 
+    @Test func aDifferentNameFromTheModelStands() {
+        #expect(values(.init(merchantName: "Power Yoga Studio"), "Power Yoga Studio\n1 Main St").merchantName == "Power Yoga Studio")
+        #expect(values(.init(merchantName: "Café Eksempel"), "Café Eksempel\nSalling\nEksempelvej 1").merchantName == "Café Eksempel")
+    }
+
+    @Test func knownStoreReplacesAnItem() {
+        #expect(values(.init(merchantName: "JULEØL"), "MENY\nEksempelvej 1\nJULEØL 39,95").merchantName == "MENY")
+    }
+
+    // A date or a phone number after the name is not an amount.
+    @Test func nameNextToADateOrPhoneNumberIsKept() {
+        #expect(values(.init(merchantName: "Café Eksempel"), "Café Eksempel 24.12.26\nEksempelvej 1").merchantName == "Café Eksempel")
+        #expect(values(.init(merchantName: "Café Eksempel"), "Kvittering\nCafé Eksempel tlf 12.34.56.78").merchantName == "Café Eksempel")
+    }
+
+    @Test func aParagraphIsNotAName() {
+        #expect(values(.init(merchantName: String(repeating: "Kiosken ", count: 20)), "").merchantName == nil)
+    }
+
+    @Test func amountsAtTheEndOfALine() {
+        for line in ["KAFFE 25,00", "RABAT 9,95-", "TOTAL 920,00DKK", "TV 1.234,50", "TV 1,234.50", "KAFFE 25, 00", "-25,00"] {
+            #expect(ReceiptText.endsWithAmount(line), "\(line)")
+        }
+        for line in ["Kiosken 24.12.26", "Tlf 12.34.56.78", "Kiosken", "Eksempelvej 10"] {
+            #expect(!ReceiptText.endsWithAmount(line), "\(line)")
+        }
+    }
+
     @Test func anItemIsNotTheStore() {
         let text = "Kiosken\nEksempelvej 1\nJULEØL 50 CL 39,95\nRABAT 9,99-\nAT BETALE 29,96"
         #expect(values(.init(merchantName: "JULEØL"), text).merchantName == nil)
@@ -74,6 +104,11 @@ import ReceiptCore
     @Test func pastedReceiptIsNotAnAddress() {
         #expect(values(.init(storeAddress: "Eksempelvej 10, 1000 København, KAFFE 25,00, RABAT 5,00-"), "").merchantAddress == nil)
         #expect(values(.init(storeAddress: String(repeating: "Eksempelvej 10, ", count: 20)), "").merchantAddress == nil)
+        // House numbers and floors aren't amounts.
+        for address in ["Eksempelpladsen 16, 19. sal, 1550 København V", "Eksempelvej 10, 12 tv, 8000 Aarhus C",
+                        "Eksempelvej 43, 45 og 47, 2800 Lyngby", "Eksempelvej 10, 1000 København, Tlf. 12.34.56.78"] {
+            #expect(values(.init(storeAddress: address), "").merchantAddress == address)
+        }
         // An ordinary long address stays.
         let long = "4500 Industrial Oaks Blvd, Suite 210, Austin, TX 78735-1234"
         #expect(values(.init(storeAddress: long), "").merchantAddress == long)
@@ -93,11 +128,22 @@ import ReceiptCore
         }
     }
 
-    @Test func dateNotOnTheReceiptIsDropped() {
+    @Test func misreadDateIsCorrected() {
         // Day and month swapped; the 16 of the time taken for the day.
-        #expect(date("2026-07-11", printed: "Bon: 123 07 11 2026 12:30:15") == nil)
-        #expect(date("2026-12-16", printed: "Bon : 123 10 12 2026 16:20:10") == nil)
+        #expect(date("2026-07-11", printed: "Bon: 123 07 11 2026 12:30:15") == "2026-11-07")
+        #expect(date("2026-12-16", printed: "Bon : 123 10 12 2026 16:20:10") == "2026-12-10")
+        // The same number elsewhere on the receipt doesn't make it the day.
+        #expect(date("2026-12-16", printed: "KAFFE 16 STK\n10 12 2026 16:20:10") == "2026-12-10")
         #expect(date("2026-11-07", printed: "Bon: 123 07 11 2026 12:30:15") == "2026-11-07")
+    }
+
+    // A date we can't read ourselves is no reason to prefer another one on the receipt.
+    @Test func dateInAnotherFormatIsKept() {
+        for printed in ["24. oktober 2026 12:40", "24/10-26", "24 10 26", "24. 10. 2026", "20261024", "26-10-24 16:20"] {
+            #expect(date("2026-10-24", printed: printed + "\nByttes inden 24-01-2027") == "2026-10-24", "\(printed)")
+        }
+        #expect(date("2026-10-24", printed: "Tlf. 12.10.22.33\n24. okt 2026") == "2026-10-24")
+        #expect(date("2026-12-16", printed: "16. december 2026 16:10\nByttes inden 31-12-2026") == "2026-12-16")
     }
 
     @Test func dateOnTheReceiptIsKept() {

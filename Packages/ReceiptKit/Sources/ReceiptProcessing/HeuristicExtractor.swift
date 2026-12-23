@@ -122,6 +122,28 @@ public struct HeuristicExtractor: FieldExtractor {
         ]) + detectedDates(in: text)
     }
 
+    /// The printed date the model misread as `date`, if it made one of the mistakes it is known
+    /// for: swapping day and month, or taking the day from the time ("10 12 2026 16:20" as
+    /// the 16th). Any other date stands, since it may be printed in a way not read here.
+    static func correction(of date: Date, in text: String) -> Date? {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = .current
+        func parts(_ date: Date) -> DateComponents { calendar.dateComponents([.year, .month, .day], from: date) }
+        let guess = parts(date)
+        let printed = possibleDates(in: text)
+        guard let day = guess.day, !printed.contains(where: { parts($0) == guess }) else { return nil }
+        if let swapped = printed.first(where: {
+            let p = parts($0)
+            return p.year == guess.year && p.month == guess.day && p.day == guess.month
+        }) { return swapped }
+
+        let dateThenHour = #"\d{1,4}[ ./\-]\d{1,2}[ ./\-]\d{1,4}(?=\D{1,10}0?\#(day):\d{2})"#
+        guard let r = text.range(of: dateThenHour, options: .regularExpression) else { return nil }
+        return possibleDates(in: String(text[r])).first {
+            parts($0).year == guess.year && parts($0).month == guess.month
+        }
+    }
+
     /// The valid dates of these shapes, in the order of the shapes, then of the text. `year`,
     /// `month` and `day` are capture groups.
     private static func numericDates(

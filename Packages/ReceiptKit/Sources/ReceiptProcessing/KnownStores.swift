@@ -17,34 +17,39 @@ enum KnownStores {
         "Whole Foods", "Whole Foods Market",
     ]
 
+    /// Chains named after an everyday word. Such a line may well be about something else
+    /// ("Netto" labels the pre-tax amount), so it isn't enough to name the store.
+    private static let everydayNames = [
+        "Coop", "Davidsen", "Fakta", "Magasin", "Netto", "Normal", "POWER", "SPAR", "STARK", "Staples", "Target",
+    ]
+
     private static let keys = Set(names.map(key))
-    /// The top of a receipt, where the store's name is.
-    private static let headerLines = 8
+    private static let everydayKeys = Set(everydayNames.map(key))
     /// The most lines a logo is split over.
     private static let nameLines = 3
 
     static func contains(_ name: String) -> Bool { keys.contains(key(name)) }
 
     /// The known store named at the top of a receipt, as printed; a name set on several lines
-    /// is joined with spaces. The name must fill its lines, except that the first line may go
-    /// on after it ("REMA 1000 Aalborg").
+    /// is joined with spaces. The name must start on one of the first two lines and fill the
+    /// lines it is on.
     static func name(in text: String) -> String? {
-        // The first amount ends the header: below it, "Netto" labels the pre-tax amount.
         let header = text.components(separatedBy: .newlines)
             .map { $0.trimmingCharacters(in: .whitespaces) }
             .filter { !$0.isEmpty }
-            .prefix(headerLines)
-            .prefix { !ReceiptText.endsWithAmount($0) }
-        for start in header.indices {
+            .prefix(1 + nameLines)
+        for start in header.indices.prefix(2) {
             for end in (start..<min(start + nameLines, header.endIndex)).reversed() {
                 let joined = header[start...end].joined(separator: " ")
-                if contains(joined) { return joined }
+                if contains(joined), !everydayKeys.contains(key(joined)) { return joined }
             }
         }
-        let words = header.first?.split(separator: " ") ?? []
-        return words.indices.reversed().lazy
-            .map { words[...$0].joined(separator: " ") }
-            .first(where: contains)
+        return nil
+    }
+
+    /// Whether one name is the other and more, such as a slogan.
+    static func overlap(_ a: String, _ b: String) -> Bool {
+        key(a).contains(key(b)) || key(b).contains(key(a))
     }
 
     /// Letters and digits only, lowercased: "SuperBrugsen" and "Super Brugsen" are the same.
@@ -55,7 +60,16 @@ enum KnownStores {
 
 /// What can be told from the shape of a line.
 enum ReceiptText {
-    static func containsAmount(_ text: String) -> Bool { text.contains(/\d[.,] ?\d{2}(?!\d)/) }
-    /// "KAFFE 25,00", "RABAT 9,95-", "TOTAL 920,00DKK".
-    static func endsWithAmount(_ line: String) -> Bool { line.contains(/\d[.,] ?\d{2}\D{0,4}$/) }
+    /// Not part of a date or a phone number ("24.12.26", "12.34.56.78").
+    private static let amount = #"(?<![\d.,])(?:\d{1,3}(?:[.,]\d{3})+|\d+)"#
+
+    static func containsAmount(_ text: String) -> Bool {
+        text.range(of: amount + #"[.,]\d{2}(?!\d|[.,]\d)"#, options: .regularExpression) != nil
+    }
+
+    /// "KAFFE 25,00", "RABAT 9,95-", "TOTAL 920,00DKK". Text recognition sometimes adds a
+    /// space after the decimal mark.
+    static func endsWithAmount(_ line: String) -> Bool {
+        line.range(of: amount + #"[.,] ?\d{2}\D{0,4}$"#, options: .regularExpression) != nil
+    }
 }
