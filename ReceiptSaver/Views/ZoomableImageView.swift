@@ -156,3 +156,146 @@ final class ZoomingImageScrollView: UIScrollView, UIScrollViewDelegate {
     }
 }
 #endif
+
+#if os(macOS)
+import AppKit
+import SwiftUI
+
+/// An image fitted to its space, zoomed and panned by the system's scroll view, with momentum
+/// and edges that hold. Pinch or double-click zooms in where the pointer is; two fingers or a
+/// drag pan. Zoomed out it leaves scrolling to whatever surrounds it (the pager, the page).
+struct ZoomableImageView: NSViewRepresentable {
+    let image: CGImage
+    let label: String
+    /// A single click; nil means single clicks do nothing.
+    let onTap: (() -> Void)?
+
+    func makeNSView(context: Context) -> ZoomingImageScrollView { ZoomingImageScrollView() }
+
+    func updateNSView(_ view: ZoomingImageScrollView, context: Context) {
+        view.show(image)
+        view.onTap = onTap
+        view.setAccessibilityLabel(label)
+        view.setAccessibilityRole(onTap == nil ? .image : .button)
+        view.setAccessibilityHelp(onTap == nil ? nil : String(localized: "Opens the receipt full screen"))
+    }
+}
+
+final class ZoomingImageScrollView: NSScrollView {
+    var onTap: (() -> Void)?
+
+    private let imageView = NSView()
+    private var shownImage: CGImage?
+    private var pendingTap: Task<Void, Never>?
+    private var didDrag = false
+
+    private static let doubleClickZoom: CGFloat = 3
+
+    private var isZoomedIn: Bool { magnification > 1.001 }
+
+    init() {
+        super.init(frame: .zero)
+        contentView = CenteringClipView()
+        drawsBackground = false
+        automaticallyAdjustsContentInsets = false
+        allowsMagnification = true
+        minMagnification = 1
+        maxMagnification = 8
+        imageView.wantsLayer = true
+        imageView.layer?.contentsGravity = .resize
+        imageView.layer?.minificationFilter = .trilinear
+        documentView = imageView
+        setAccessibilityElement(true)
+        setAccessibilityCustomActions([
+            NSAccessibilityCustomAction(name: String(localized: "Zoom In")) { [weak self] in self?.zoom(by: 1.5) ?? false },
+            NSAccessibilityCustomAction(name: String(localized: "Zoom Out")) { [weak self] in self?.zoom(by: 1 / 1.5) ?? false },
+        ])
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    func show(_ image: CGImage) {
+        guard shownImage !== image else { return }
+        shownImage = image
+        imageView.layer?.contents = image
+        magnification = 1
+        needsLayout = true
+    }
+
+    override func layout() {
+        super.layout()
+        guard let shownImage, bounds.width > 0, bounds.height > 0 else { return }
+        let scale = min(bounds.width / CGFloat(shownImage.width), bounds.height / CGFloat(shownImage.height))
+        let size = CGSize(width: CGFloat(shownImage.width) * scale, height: CGFloat(shownImage.height) * scale)
+        if imageView.frame.size != size { imageView.setFrameSize(size) }
+    }
+
+    // MARK: - Scrolling and zooming
+
+    override func scrollWheel(with event: NSEvent) {
+        if isZoomedIn { super.scrollWheel(with: event) } else { nextResponder?.scrollWheel(with: event) }
+    }
+
+    override func smartMagnify(with event: NSEvent) { toggleZoom(at: event) }
+
+    /// Zoomed out: zooms in keeping the clicked point where it is. Zoomed in: zooms out.
+    private func toggleZoom(at event: NSEvent) {
+        let point = contentView.convert(event.locationInWindow, from: nil)
+        animator().setMagnification(isZoomedIn ? 1 : Self.doubleClickZoom, centeredAt: point)
+    }
+
+    private func zoom(by factor: CGFloat) -> Bool {
+        let middle = CGPoint(x: contentView.bounds.midX, y: contentView.bounds.midY)
+        animator().setMagnification(min(maxMagnification, max(minMagnification, magnification * factor)), centeredAt: middle)
+        return true
+    }
+
+    // MARK: - Mouse
+
+    override func mouseDown(with event: NSEvent) {
+        pendingTap?.cancel()
+        didDrag = false
+        if event.clickCount == 2 { toggleZoom(at: event) }
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        didDrag = true
+        guard isZoomedIn else { return }
+        // The clip view's coordinates run upward, the event's deltas downward.
+        var origin = contentView.bounds.origin
+        origin.x -= event.deltaX / magnification
+        origin.y += event.deltaY / magnification
+        contentView.setBoundsOrigin(contentView.constrainBoundsRect(CGRect(origin: origin, size: contentView.bounds.size)).origin)
+        reflectScrolledClipView(contentView)
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        guard let onTap, event.clickCount == 1, !didDrag else { return }
+        // Waits to rule out a double click.
+        pendingTap = Task {
+            try? await Task.sleep(for: .seconds(NSEvent.doubleClickInterval))
+            if !Task.isCancelled { onTap() }
+        }
+    }
+
+    // MARK: - Accessibility
+
+    override func accessibilityPerformPress() -> Bool {
+        guard let onTap else { return false }
+        onTap()
+        return true
+    }
+}
+
+/// Keeps the image in the middle along any side where it is smaller than the view.
+private final class CenteringClipView: NSClipView {
+    override func constrainBoundsRect(_ proposedBounds: NSRect) -> NSRect {
+        var rect = super.constrainBoundsRect(proposedBounds)
+        guard let size = documentView?.frame.size else { return rect }
+        if rect.width > size.width { rect.origin.x = (size.width - rect.width) / 2 }
+        if rect.height > size.height { rect.origin.y = (size.height - rect.height) / 2 }
+        return rect
+    }
+}
+#endif

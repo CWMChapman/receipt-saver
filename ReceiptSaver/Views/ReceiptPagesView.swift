@@ -11,8 +11,8 @@ enum PagePull {
 
 /// The receipt's page images, pageable and zoomable (pinch or trackpad magnify, double-tap
 /// to zoom in where tapped and again to zoom out, drag to pan while zoomed). A paged
-/// `TabView` on iPhone and iPad, where the system zooms and pans (`ZoomableImageView`); on the Mac a horizontally paging scroll view with
-/// previous/next buttons.
+/// `TabView` on iPhone and iPad; on the Mac a horizontally paging scroll view with
+/// previous/next buttons. The system zooms and pans each page (`ZoomableImageView`).
 /// Embedded, a single tap calls `onOpenPage` with the page shown. Full screen, pages load
 /// at full resolution so small print stays sharp when zoomed.
 struct ReceiptPagesView: View {
@@ -116,26 +116,9 @@ private struct ZoomablePage: View {
 
     @State private var image: CGImage?
     @State private var didFail = false
-    #if os(macOS)
-    @State private var zoom: CGFloat = 1
-    @State private var gestureZoom: CGFloat = 1
-    @State private var offset: CGSize = .zero
-    @State private var dragOffset: CGSize = .zero
-    @State private var size: CGSize = .zero
-
-    private static let maxZoom: CGFloat = 8
-    private static let doubleTapZoom: CGFloat = 3
-    #endif
-
     private var label: String {
         count > 1 ? String(localized: "Receipt page \(number) of \(count)") : String(localized: "Receipt image")
     }
-
-    #if os(macOS)
-    private var effectiveZoom: CGFloat {
-        min(Self.maxZoom, max(1, zoom * gestureZoom))
-    }
-    #endif
 
     var body: some View {
         Group {
@@ -143,30 +126,7 @@ private struct ZoomablePage: View {
                 #if os(iOS)
                 ZoomableImageView(image: image, label: label, onTap: onTap, onPull: onPull)
                 #else
-                Image(image, scale: 1, label: Text(label))
-                    .resizable()
-                    .scaledToFit()
-                    .scaleEffect(effectiveZoom)
-                    .offset(x: offset.width + dragOffset.width, y: offset.height + dragOffset.height)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .clipped()
-                    .contentShape(.rect)
-                    .onGeometryChange(for: CGSize.self) { $0.size } action: { size = $0 }
-                    .gesture(magnify)
-                    .gesture(pan, isEnabled: zoom > 1)
-                    // The double tap is declared first so a single tap waits to rule it out.
-                    .onTapGesture(count: 2) { location in toggleZoom(at: location) }
-                    .onTapGesture { onTap?() }
-                    .accessibilityAddTraits(onTap == nil ? [] : .isButton)
-                    .accessibilityHint(onTap == nil ? Text(verbatim: "") : Text("Opens the receipt full screen"))
-                    .accessibilityZoomAction { action in
-                        switch action.direction {
-                        case .zoomIn: zoom = min(Self.maxZoom, zoom * 1.5)
-                        case .zoomOut: zoom = max(1, zoom / 1.5)
-                        @unknown default: break
-                        }
-                        if zoom == 1 { offset = .zero }
-                    }
+                ZoomableImageView(image: image, label: label, onTap: onTap)
                 #endif
             } else if didFail {
                 ContentUnavailableView("Image Unavailable", systemImage: "photo",
@@ -182,45 +142,4 @@ private struct ZoomablePage: View {
             didFail = image == nil
         }
     }
-
-    #if os(macOS)
-    private var magnify: some Gesture {
-        MagnifyGesture()
-            .onChanged { gestureZoom = $0.magnification }
-            .onEnded { value in
-                zoom = min(Self.maxZoom, max(1, zoom * value.magnification))
-                gestureZoom = 1
-                if zoom == 1 { offset = .zero }
-            }
-    }
-
-    private var pan: some Gesture {
-        DragGesture()
-            .onChanged { dragOffset = $0.translation }
-            .onEnded { value in
-                offset.width += value.translation.width
-                offset.height += value.translation.height
-                dragOffset = .zero
-            }
-    }
-
-    /// Zoomed out: zooms in keeping the tapped point under the finger. Zoomed in: zooms out.
-    /// `scaleEffect` scales about the center, so a point `p` from the center lands at
-    /// `p * zoom`; offsetting by `p * (1 - zoom)` puts it back where it was.
-    private func toggleZoom(at location: CGPoint) {
-        guard zoom == 1 else { return reset() }
-        let fromCenter = CGSize(width: location.x - size.width / 2, height: location.y - size.height / 2)
-        withAnimation {
-            zoom = Self.doubleTapZoom
-            offset = CGSize(width: fromCenter.width * (1 - zoom), height: fromCenter.height * (1 - zoom))
-        }
-    }
-
-    private func reset() {
-        withAnimation {
-            zoom = 1
-            offset = .zero
-        }
-    }
-    #endif
 }
