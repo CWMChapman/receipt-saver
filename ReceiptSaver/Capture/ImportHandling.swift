@@ -229,7 +229,7 @@ extension WindowState {
             selection = last
         }
         if failures > 0 {
-            app.lastError = String(localized: "^[\(failures) photo](inflect: true) couldn't be imported.")
+            app.lastError = String(inflecting: AttributedString(localized: "^[\(failures) photo](inflect: true) couldn't be imported."))
         }
     }
 
@@ -237,7 +237,7 @@ extension WindowState {
     static func report(failures: Int, truncated: Bool, in app: AppModel) {
         var messages: [String] = []
         if failures > 0 {
-            messages.append(String(localized: "^[\(failures) file](inflect: true) couldn't be imported."))
+            messages.append(String(inflecting: AttributedString(localized: "^[\(failures) file](inflect: true) couldn't be imported.")))
         }
         if truncated {
             messages.append(String(localized: "Only the first \(ImportLimits.maxPages) pages were imported."))

@@ -14,6 +14,16 @@
         }
       }
     },
+    "%@ Receipts %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "%1$@ Receipts %2$@"
+          }
+        }
+      }
+    },
     "^[%lld day](inflect: true)" : {
 
     },
@@ -37,6 +47,9 @@
 
     },
     "^[%lld photo](inflect: true) couldn't be imported." : {
+
+    },
+    "^[%lld receipt](inflect: true) exported." : {
 
     },
     "A date you set here isn't changed by the store's return window. Turn it off to stop tracking a return." : {
@@ -77,6 +90,9 @@
 
     },
     "All" : {
+
+    },
+    "All Receipts" : {
 
     },
     "Applies to every receipt from %@ whose return-by date you haven't set yourself." : {
@@ -182,6 +198,9 @@
     "Export saves every receipt, its images and a spreadsheet in a new folder inside the folder you choose, such as one in iCloud Drive. Import reads such a folder back; a receipt you already have is replaced only by a newer copy." : {
 
     },
+    "Export This Year…" : {
+
+    },
     "Exported to “%@”." : {
 
     },
@@ -231,6 +250,15 @@
 
     },
     "Last day to return" : {
+
+    },
+    "Left out because they have no purchase date: %lld" : {
+
+    },
+    "Listed without a PDF because an image is missing: %lld" : {
+
+    },
+    "Listed without a total: %lld" : {
 
     },
     "Loading barcode" : {
@@ -335,6 +363,9 @@
     "OK" : {
 
     },
+    "One Year, for Taxes or an HSA" : {
+
+    },
     "Only on the day" : {
 
     },
@@ -418,6 +449,9 @@
     "Receipt Saver couldn't open its storage. Receipts you add now won't be kept after you quit." : {
 
     },
+    "Receipts %@" : {
+
+    },
     "Remind Me" : {
 
     },
@@ -476,6 +510,9 @@
 
     },
     "Save" : {
+
+    },
+    "Saves a PDF of each receipt and a spreadsheet with totals. It isn't a backup: use Export All Receipts for that." : {
 
     },
     "Scan or import a receipt to get started." : {
@@ -548,6 +585,9 @@
     "Store Name" : {
 
     },
+    "Tag" : {
+
+    },
     "Tag %@" : {
 
     },
@@ -561,6 +601,9 @@
 
     },
     "That folder isn't a Receipt Saver export. Choose the folder named “ReceiptSaver Export” followed by a date." : {
+
+    },
+    "That tag no longer exists. Choose another." : {
 
     },
     "The barcode choice couldn't be saved." : {
@@ -660,6 +703,9 @@
 
     },
     "Which receipt?" : {
+
+    },
+    "Year" : {
 
     },
     "Your changes couldn't be saved." : {

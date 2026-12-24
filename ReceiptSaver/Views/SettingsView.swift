@@ -30,6 +30,12 @@ struct SettingsView: View {
     @State private var exportedFolder: URL?
     @State private var importSummary: ImportSummary?
 
+    // One year
+    @State private var years: [Int] = []
+    @State private var year = 0
+    @State private var yearTag: String?
+    @State private var yearResult: YearExportResult?
+
     @State private var errorMessage: String?
 
     private struct TagDeletion: Identifiable {
@@ -39,7 +45,7 @@ struct SettingsView: View {
     }
 
     private enum FolderAction {
-        case export, `import`
+        case export, `import`, year
     }
 
     var body: some View {
@@ -48,7 +54,9 @@ struct SettingsView: View {
             remindersSection
             tagsSection
             dataSection
+            if !years.isEmpty { yearSection }
         }
+        .task { await loadYears() }
         .formStyle(.grouped)
         .onChange(of: leadDays) { app.reminderLeadDaysChanged() }
         .fileImporter(isPresented: $isPickingFolder, allowedContentTypes: [.folder]) { result in
@@ -222,7 +230,7 @@ struct SettingsView: View {
             if let runningAction {
                 HStack {
                     ProgressView()
-                    Text(runningAction == .export ? "Exporting…" : "Importing…")
+                    Text(runningAction == .import ? "Importing…" : "Exporting…")
                 }
                 .accessibilityElement(children: .combine)
             } else if let exportedFolder {
@@ -234,6 +242,57 @@ struct SettingsView: View {
             Text("Export saves every receipt, its images and a spreadsheet in a new folder inside the folder you choose, such as one in iCloud Drive. Import reads such a folder back; a receipt you already have is replaced only by a newer copy.")
         }
         .disabled(runningAction != nil)
+    }
+
+    private var yearSection: some View {
+        Section {
+            Picker("Year", selection: $year) {
+                ForEach(years, id: \.self) { Text(verbatim: String($0)).tag($0) }
+            }
+            Picker("Tag", selection: $yearTag) {
+                Text("All Receipts").tag(String?.none)
+                ForEach(app.tags.tags, id: \.name) { Text(verbatim: $0.name).tag(Optional($0.name)) }
+            }
+            Button {
+                pickFolder(for: .year)
+            } label: {
+                Label("Export This Year…", systemImage: "calendar")
+            }
+            if let yearResult {
+                VStack(alignment: .leading, spacing: 6) {
+                    exportResult(yearResult.folder)
+                    Text(verbatim: Self.yearMessage(yearResult))
+                        .foregroundStyle(.secondary)
+                }
+            }
+        } header: {
+            Text("One Year, for Taxes or an HSA")
+        } footer: {
+            Text("Saves a PDF of each receipt and a spreadsheet with totals. It isn't a backup: use Export All Receipts for that.")
+        }
+        .disabled(runningAction != nil)
+        .onChange(of: year) { yearResult = nil }
+        .onChange(of: yearTag) { yearResult = nil }
+    }
+
+    /// What was exported, and what the user should know is missing from it.
+    private static func yearMessage(_ result: YearExportResult) -> String {
+        var lines = [String(inflecting: AttributedString(localized: "^[\(result.receipts) receipt](inflect: true) exported."))]
+        if result.undated > 0 {
+            lines.append(String(localized: "Left out because they have no purchase date: \(result.undated)"))
+        }
+        if result.withoutTotal > 0 {
+            lines.append(String(localized: "Listed without a total: \(result.withoutTotal)"))
+        }
+        if result.missingImages > 0 {
+            lines.append(String(localized: "Listed without a PDF because an image is missing: \(result.missingImages)"))
+        }
+        return lines.joined(separator: "\n")
+    }
+
+    private func loadYears() async {
+        years = await app.exportableYears()
+        if !years.contains(year) { year = years.first ?? 0 }
     }
 
     private func exportResult(_ folder: URL) -> some View {
@@ -315,9 +374,23 @@ struct SettingsView: View {
             } catch {
                 errorMessage = String(localized: "The receipts couldn't be exported.")
             }
+        case .year:
+            yearResult = nil
+            // The tag may have been renamed or deleted since it was chosen.
+            guard yearTag == nil || app.tags.tags.contains(where: { $0.name == yearTag }) else {
+                yearTag = nil
+                errorMessage = String(localized: "That tag no longer exists. Choose another.")
+                return
+            }
+            do {
+                yearResult = try await app.exportYear(year, tag: yearTag, to: folder)
+            } catch {
+                errorMessage = String(localized: "The receipts couldn't be exported.")
+            }
         case .import:
             do {
                 importSummary = try await app.importArchive(at: folder)
+                await loadYears()
             } catch let error as ArchiveError {
                 errorMessage = Self.message(for: error)
             } catch {

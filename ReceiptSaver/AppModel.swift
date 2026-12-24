@@ -312,6 +312,23 @@ final class AppModel {
         return try await archiveService.export(to: parent, tags: tags.tags)
     }
 
+    /// The years that have receipts, newest first.
+    func exportableYears() async -> [Int] {
+        (try? await archiveService.years(calendar: .gregorianCurrent)) ?? []
+    }
+
+    /// Writes one year's receipts as PDFs with a summary, for taxes or an HSA. `tag` nil means all.
+    func exportYear(_ year: Int, tag: String?, to parent: URL) async throws -> YearExportResult {
+        let accessing = parent.startAccessingSecurityScopedResource()
+        defer {
+            if accessing { parent.stopAccessingSecurityScopedResource() }
+        }
+        let name = tag.map { String(localized: "\($0) Receipts \(String(year))") }
+            ?? String(localized: "Receipts \(String(year))")
+        return try await archiveService.exportYear(
+            year, tag: tag, named: name, to: parent, calendar: .gregorianCurrent)
+    }
+
     /// Imports an export folder the user picked. The archive's tags are added to the library
     /// if missing (existing ones keep their color), and reminders are rescheduled in the
     /// background so the summary can show at once.
@@ -484,5 +501,14 @@ final class AppModel {
         } catch {
             Self.logger.error("Notification authorization failed: \(error, privacy: .private)")
         }
+    }
+}
+
+private extension Calendar {
+    /// Tax years are Gregorian whatever calendar the device shows.
+    static var gregorianCurrent: Calendar {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = .current
+        return calendar
     }
 }
