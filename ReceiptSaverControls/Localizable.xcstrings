@@ -11,6 +11,9 @@
         }
       }
     },
+    "^[%lld day](inflect: true)" : {
+
+    },
     "^[%lld day](inflect: true) left" : {
 
     },
@@ -42,6 +45,9 @@
 
     },
     "Shows which purchases to return next, and by when." : {
+
+    },
+    "Today" : {
 
     }
   },

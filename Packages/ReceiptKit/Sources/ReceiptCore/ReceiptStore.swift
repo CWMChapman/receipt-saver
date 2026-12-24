@@ -333,9 +333,6 @@ public actor ReceiptStore: ModelActor {
         }
     }
 
-    /// How many returns the widget's file holds at most; more than any size of it can show.
-    static let snapshotLimit = 50
-
     /// What the widget shows: open returns whose last day hasn't passed, soonest first.
     public func returnsSnapshot(now: Date, calendar: Calendar) async throws -> ReturnsSnapshot {
         var descriptor = FetchDescriptor<Receipt>()
@@ -347,7 +344,7 @@ public actor ReceiptStore: ModelActor {
             let name = receipt.merchantName.flatMap { $0.isEmpty ? nil : $0 }
             return UpcomingReturn(id: receipt.id, store: name, returnBy: by)
         }
-        return ReturnsSnapshot(returns: Array(ReturnsSnapshot(returns: returns).returns.prefix(Self.snapshotLimit)))
+        return ReturnsSnapshot(returns: returns)
     }
 
     /// The receipts whose store name normalizes (`MerchantNameNormalizer`) to `key`, in any

@@ -10,6 +10,8 @@ import WidgetKit
 final class WidgetUpdater {
     private let store: ReceiptStore
     private var pending: Task<Void, Never>?
+    /// Redraw at the next update even if the summary is the same.
+    private var mustReload = false
 
     private static let logger = Logger(subsystem: "ReceiptSaver", category: "Widget")
 
@@ -17,8 +19,10 @@ final class WidgetUpdater {
         self.store = store
     }
 
-    /// Updates shortly, once a burst of changes is over.
-    func update() {
+    /// Updates shortly, once a burst of changes is over. `reloading` redraws the widget even if
+    /// nothing changed, which repairs countdowns planned in another time zone.
+    func update(reloading: Bool = false) {
+        if reloading { mustReload = true }
         pending?.cancel()
         pending = Task {
             do {
@@ -31,7 +35,8 @@ final class WidgetUpdater {
                     Self.logger.error("No App Group; the widget can't be updated")
                     return
                 }
-                if try snapshot.save(to: url) {
+                if try snapshot.save(to: url) || mustReload {
+                    mustReload = false
                     WidgetCenter.shared.reloadTimelines(ofKind: GlanceStorage.returnSoonKind)
                 }
             } catch is CancellationError {

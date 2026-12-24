@@ -44,7 +44,9 @@ struct ReturnSoonProvider: TimelineProvider {
     func getTimeline(in context: Context, completion: @escaping (Timeline<ReturnSoonEntry>) -> Void) {
         let now = Date.now
         guard let snapshot = Self.load() else {
-            return completion(Timeline(entries: [Self.entry(on: now, from: nil)], policy: .never))
+            // Usually the app has never run, but reading can also fail for a while.
+            return completion(Timeline(
+                entries: [Self.entry(on: now, from: nil)], policy: .after(now.addingTimeInterval(3600))))
         }
         let dates = snapshot.redrawDates(from: now, calendar: .current, limit: Self.maxMidnights)
         completion(Timeline(

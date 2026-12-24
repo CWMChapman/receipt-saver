@@ -204,7 +204,7 @@ final class AppModel {
     func appBecameActive() {
         followChanges()
         updateSpotlight()
-        widgets?.update()
+        widgets?.update(reloading: true)
         Task {
             await processUnfinishedReceipts()
             guard !didScheduleLaunchReconcile else { return }

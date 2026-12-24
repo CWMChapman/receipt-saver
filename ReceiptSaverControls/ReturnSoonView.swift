@@ -22,8 +22,8 @@ struct ReturnSoonView: View {
         case .accessoryCircular: circular
         case .accessoryRectangular: rectangular
         #endif
-        case .systemMedium: list(limit: 3, spacing: 8)
-        case .systemLarge: list(limit: 7, spacing: 16)
+        case .systemMedium: fittingList(limits: [3, 2, 1], spacing: 8)
+        case .systemLarge: fittingList(limits: [7, 6, 5, 4, 3, 2, 1], spacing: 16)
         default: small
         }
     }
@@ -62,6 +62,13 @@ struct ReturnSoonView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+    }
+
+    /// As many rows as fit: fewer with larger text or on a smaller screen.
+    private func fittingList(limits: [Int], spacing: CGFloat) -> some View {
+        ViewThatFits(in: .vertical) {
+            ForEach(limits, id: \.self) { list(limit: $0, spacing: spacing) }
+        }
     }
 
     private func list(limit: Int, spacing: CGFloat) -> some View {
@@ -124,9 +131,11 @@ struct ReturnSoonView: View {
                 Image(systemName: "arrow.uturn.backward")
                     .font(.caption2)
                 if let next = returns.first {
-                    Text(days(next), format: .number)
-                        .font(.title2.weight(.semibold))
-                        .minimumScaleFactor(0.6)
+                    (days(next) <= 0 ? Text("Today") : Text("^[\(days(next)) day](inflect: true)"))
+                        .font(.headline)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.5)
+                        .padding(.horizontal, 4)
                 } else {
                     Text(verbatim: "–")
                 }

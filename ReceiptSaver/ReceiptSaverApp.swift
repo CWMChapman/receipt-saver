@@ -27,6 +27,8 @@ struct ReceiptSaverApp: App {
                 .onOpenURL { url in
                     if let id = ReceiptLink.receiptID(from: url) { appModel.requestedSelection = id }
                 }
+                // Otherwise the Mac opens another window for every link.
+                .handlesExternalEvents(preferring: ["*"], allowing: ["*"])
         }
         .modelContainer(appModel.modelContainer)
         // At launch and on every return to the foreground: re-run unfinished processing,
