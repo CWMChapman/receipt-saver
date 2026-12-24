@@ -65,6 +65,7 @@ final class AppModel {
     @ObservationIgnored private var reminderSelection: ReminderSelection.Selection?
     @ObservationIgnored private var didRequestNotificationAuthorization = false
     @ObservationIgnored private var reconcileDebounce: Task<Void, Never>?
+    @ObservationIgnored private var warrantyReminders: Task<Void, Never>?
     @ObservationIgnored private var didScheduleLaunchReconcile = false
 
     // The processing queue: one receipt at a time, first in first out.
@@ -213,6 +214,7 @@ final class AppModel {
             guard !didScheduleLaunchReconcile else { return }
             didScheduleLaunchReconcile = true
             scheduleReminderReconcile(after: .seconds(2), requestingAuthorization: false)
+            updateWarrantyReminders(after: .seconds(2))
         }
     }
 
@@ -224,6 +226,7 @@ final class AppModel {
             for await change in changes {
                 self?.spotlight?.receive(change)
                 self?.widgets?.update()
+                self?.updateWarrantyReminders(after: .seconds(1))
             }
         }
     }
@@ -447,6 +450,36 @@ final class AppModel {
         for id in Array(pending.subtracting(selection.ids)) + Array(selection.ids) {
             guard !Task.isCancelled else { return }
             await rescheduleReminders(for: id, requestingAuthorization: requestingAuthorization)
+        }
+    }
+
+    /// Sets or removes a receipt's warranty. The change itself updates the reminders.
+    func setWarranty(until: Date?, on id: UUID) async {
+        do {
+            try await store.setWarranty(until: until, on: id)
+        } catch ReceiptStoreError.notFound {
+            return // Deleted meanwhile.
+        } catch {
+            Self.logger.error("setWarranty failed: \(error, privacy: .private)")
+            lastError = String(localized: "The warranty couldn't be saved.")
+            return
+        }
+        if until != nil { await requestNotificationAuthorizationIfNeeded() }
+    }
+
+    /// Brings the warranty reminders up to date with every receipt, `delay` after the last
+    /// call. One pass at a time: a newer one waits for one that has already begun.
+    private func updateWarrantyReminders(after delay: Duration) {
+        let previous = warrantyReminders
+        previous?.cancel()
+        warrantyReminders = Task { [store] in
+            await previous?.value
+            guard (try? await Task.sleep(for: delay)) != nil,
+                  let warranties = try? await store.warranties()
+            else { return }
+            await WarrantyReminders(
+                center: UNUserNotificationCenter.current(), hour: Self.reminderHour, calendar: .autoupdatingCurrent
+            ).replaceAll(with: warranties, now: .now)
         }
     }
 

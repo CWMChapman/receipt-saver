@@ -75,6 +75,7 @@ private struct ReceiptDetailContent: View {
                 if !isReading(receipt) {
                     header(receipt)
                     ReturnSection(receiptID: receipt.id)
+                    WarrantySection(receiptID: receipt.id, purchaseDate: receipt.purchaseDate, until: receipt.warrantyUntil)
                     if !receipt.barcodes.isEmpty {
                         Button {
                             isShowingBarcode = true

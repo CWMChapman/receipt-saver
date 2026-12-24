@@ -217,6 +217,11 @@ public actor ReceiptStore: ModelActor {
         try update(id) { $0.returnStatus = s }
     }
 
+    /// Nil removes the warranty.
+    public func setWarranty(until: Date?, on id: UUID) async throws {
+        try update(id) { $0.warrantyUntil = until }
+    }
+
     public func setPreferredBarcode(index: Int?, on id: UUID) async throws {
         try update(id) { $0.preferredBarcodeIndex = index }
     }
@@ -321,6 +326,15 @@ public actor ReceiptStore: ModelActor {
     public func allRecords() async throws -> [ReceiptRecord] {
         try modelContext.fetch(FetchDescriptor<Receipt>(sortBy: [SortDescriptor(\.createdAt)]))
             .map(ReceiptRecord.init)
+    }
+
+    /// Every warranty, in no particular order.
+    public func warranties() async throws -> [Warranty] {
+        var descriptor = FetchDescriptor<Receipt>(predicate: #Predicate { $0.warrantyUntil != nil })
+        descriptor.propertiesToFetch = [\.id, \.merchantName, \.warrantyUntil]
+        return try modelContext.fetch(descriptor).compactMap { receipt in
+            receipt.warrantyUntil.map { Warranty(id: receipt.id, merchantName: receipt.merchantName, until: $0) }
+        }
     }
 
     /// Every receipt's return-by date and status, in no particular order, without loading

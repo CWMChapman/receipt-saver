@@ -52,6 +52,9 @@
     "^[%lld receipt](inflect: true) exported." : {
 
     },
+    "^[%lld year](inflect: true) from purchase" : {
+
+    },
     "A date you set here isn't changed by the store's return window. Turn it off to stop tracking a return." : {
 
     },
@@ -118,6 +121,9 @@
 
     },
     "Cancel" : {
+
+    },
+    "Change Warranty…" : {
 
     },
     "Check details" : {
@@ -387,6 +393,9 @@
     "Opens the receipt full screen" : {
 
     },
+    "Other Date…" : {
+
+    },
     "Page %lld of %lld" : {
       "localizations" : {
         "en" : {
@@ -467,6 +476,9 @@
     "Remove tag %@" : {
 
     },
+    "Remove Warranty" : {
+
+    },
     "Rename" : {
 
     },
@@ -541,6 +553,9 @@
 
     },
     "Set Return Window…" : {
+
+    },
+    "Set Warranty…" : {
 
     },
     "Sets how many days this store allows for returns" : {
@@ -672,6 +687,9 @@
     "The tags couldn't be saved." : {
 
     },
+    "The warranty couldn't be saved." : {
+
+    },
     "This barcode is shown first" : {
 
     },
@@ -702,10 +720,25 @@
     "Use This One" : {
 
     },
+    "Warranty" : {
+
+    },
+    "Warranty ended %@" : {
+
+    },
+    "Warranty Until" : {
+
+    },
+    "Warranty until %@" : {
+
+    },
     "Which receipt?" : {
 
     },
     "Year" : {
+
+    },
+    "You get a reminder a month before the warranty ends" : {
 
     },
     "Your changes couldn't be saved." : {

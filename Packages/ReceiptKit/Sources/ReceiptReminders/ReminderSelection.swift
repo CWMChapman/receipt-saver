@@ -5,8 +5,8 @@ import ReceiptCore
 /// pending notifications per app, and each receipt takes up to two, so only the soonest
 /// open returns are scheduled; the rest are picked up by a later reconcile.
 public enum ReminderSelection {
-    /// 30 receipts × 2 reminders = 60 pending, under the system's limit of 64.
-    public static let maxReceipts = 30
+    /// 25 receipts × 2 reminders, plus `WarrantyReminders.maxCount`, stay under the system's 64.
+    public static let maxReceipts = 25
 
     /// The result of a reconcile's selection: the chosen ids and, when the cap was reached,
     /// the last (latest) receipt chosen. Per-receipt work compares fresh state against it.

@@ -3,14 +3,35 @@
   "strings" : {
     "reminder.dayof.body" : {
       "comment" : "Day-of notification body. %@ is the store name.",
-      "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Today is the last day to return your %@ purchase." } } }
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Today is the last day to return your %@ purchase."
+          }
+        }
+      }
     },
     "reminder.dayof.body.generic" : {
       "comment" : "Day-of notification body when the store name is unknown.",
-      "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Today is the last day to return your purchase." } } }
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Today is the last day to return your purchase."
+          }
+        }
+      }
     },
     "reminder.dayof.title" : {
-      "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Last day to return" } } }
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Last day to return"
+          }
+        }
+      }
     },
     "reminder.days %lld" : {
       "comment" : "Number of days, used inside the early reminder body.",
@@ -18,8 +39,18 @@
         "en" : {
           "variations" : {
             "plural" : {
-              "one" : { "stringUnit" : { "state" : "translated", "value" : "%lld day" } },
-              "other" : { "stringUnit" : { "state" : "translated", "value" : "%lld days" } }
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld day"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld days"
+                }
+              }
             }
           }
         }
@@ -27,14 +58,67 @@
     },
     "reminder.early.body" : {
       "comment" : "Early notification body. %1$@ is the store name, %2$@ is a phrase like '3 days'.",
-      "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "%1$@ return window closes in %2$@." } } }
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ return window closes in %2$@."
+          }
+        }
+      }
     },
     "reminder.early.body.generic" : {
       "comment" : "Early notification body when the store name is unknown. %@ is a phrase like '3 days'.",
-      "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "A receipt's return window closes in %@." } } }
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "A receipt's return window closes in %@."
+          }
+        }
+      }
     },
     "reminder.early.title" : {
-      "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Return window closing" } } }
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Return window closing"
+          }
+        }
+      }
+    },
+    "warranty.title" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Warranty ending soon"
+          }
+        }
+      }
+    },
+    "warranty.body" : {
+      "comment" : "%1$@ is the store name, %2$@ the date.",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The warranty on your %1$@ purchase ends on %2$@. Check that everything still works."
+          }
+        }
+      }
+    },
+    "warranty.body.generic" : {
+      "comment" : "%@ is the date.",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "A warranty ends on %@. Check that everything still works."
+          }
+        }
+      }
     }
   },
   "version" : "1.0"
