@@ -46,6 +46,9 @@
     "^[%lld file](inflect: true) couldn't be imported." : {
 
     },
+    "^[%lld Item](inflect: true)" : {
+
+    },
     "^[%lld photo](inflect: true) couldn't be imported." : {
 
     },

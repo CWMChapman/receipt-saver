@@ -2,6 +2,7 @@ import SwiftUI
 import SwiftData
 import OSLog
 import ReceiptCore
+import ReceiptProcessing
 
 /// The detail column: the selected receipt, or an empty state.
 struct ReceiptDetailView: View {
@@ -76,6 +77,10 @@ private struct ReceiptDetailContent: View {
                     header(receipt)
                     ReturnSection(receiptID: receipt.id)
                     WarrantySection(receiptID: receipt.id, purchaseDate: receipt.purchaseDate, until: receipt.warrantyUntil)
+                    if let total = receipt.total,
+                       let items = ReceiptItems.parse(receipt.recognizedText, total: total) {
+                        ItemsSection(items: items, currencyCode: receipt.currencyCode)
+                    }
                     if !receipt.barcodes.isEmpty {
                         Button {
                             isShowingBarcode = true

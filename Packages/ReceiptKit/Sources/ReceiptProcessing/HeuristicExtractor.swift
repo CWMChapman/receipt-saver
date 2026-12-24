@@ -41,15 +41,21 @@ public struct HeuristicExtractor: FieldExtractor {
     /// code printed with it; a bare amount with a decimal point is taken as USD, as before;
     /// "kr" alone (Danish, Swedish or Norwegian) and a bare comma amount give no currency.
     private static func total(in lines: [String]) -> (amount: Decimal, currency: String?)? {
-        for line in lines.reversed() {
-            let range = NSRange(line.startIndex..., in: line)
-            guard let match = totalLine.firstMatch(in: line, range: range),
-                  let r = Range(match.range(at: 2), in: line),
-                  let amount = decimal(String(line[r])) else { continue }
-            let symbol = [1, 3].lazy.compactMap { Range(match.range(at: $0), in: line).map { String(line[$0]) } }.first
-            return (amount, currencyCode(symbol: symbol, number: String(line[r])))
-        }
-        return nil
+        lines.reversed().lazy.compactMap(totalAndCurrency).first
+    }
+
+    /// The amount if this is a TOTAL line.
+    static func totalAmount(in line: String) -> Decimal? {
+        totalAndCurrency(in: line)?.amount
+    }
+
+    private static func totalAndCurrency(in line: String) -> (amount: Decimal, currency: String?)? {
+        let range = NSRange(line.startIndex..., in: line)
+        guard let match = totalLine.firstMatch(in: line, range: range),
+              let r = Range(match.range(at: 2), in: line),
+              let amount = decimal(String(line[r])) else { return nil }
+        let symbol = [1, 3].lazy.compactMap { Range(match.range(at: $0), in: line).map { String(line[$0]) } }.first
+        return (amount, currencyCode(symbol: symbol, number: String(line[r])))
     }
 
     /// A Danish business registration number (CVR or SE number) means the receipt is Danish,
