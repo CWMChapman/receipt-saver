@@ -155,9 +155,19 @@ public struct ModelExtractor: FieldExtractor {
         if let date = values.purchaseDate, let correction = HeuristicExtractor.correction(of: date, in: text) {
             values.purchaseDate = correction
         }
+        // A total or date that isn't printed is made up, and worse than none.
+        if let total = values.total, !PrintedValues.contains(total: total, in: text) { values.total = nil }
+        if let date = values.purchaseDate, !PrintedValues.contains(date: date, in: text) { values.purchaseDate = nil }
         // "kr" doesn't say which country's; a Danish registration number does.
         if ["NOK", "SEK"].contains(values.currencyCode), let implied = HeuristicExtractor.impliedCurrency(in: text) {
             values.currencyCode = implied
+        }
+        // With a total, the currency may follow from the rest of the receipt, such as its language.
+        // Without one, here or for the rules to find, only a printed currency is worth keeping.
+        if let currency = values.currencyCode, values.total == nil,
+           !text.components(separatedBy: .newlines).contains(where: { HeuristicExtractor.totalAmount(in: $0) != nil }),
+           !PrintedValues.contains(currency: currency, in: text) {
+            values.currencyCode = nil
         }
         return values
     }
