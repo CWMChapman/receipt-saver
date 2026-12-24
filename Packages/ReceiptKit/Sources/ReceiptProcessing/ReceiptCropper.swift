@@ -99,6 +99,10 @@ public struct ReceiptCropper: Sendable {
                 if offsets.contains(where: { $0 > limit }) { return nil }
             }
             guard !remaining.contains(where: barcodes.contains) else { return nil }
+            // Level with the receipt's own text: perhaps its price column.
+            let inside = text.filter { contains($0.center) }
+            let level = remaining.count { piece in inside.contains { isLevel(piece, with: $0) } }
+            guard level < 3 else { return nil }
             // A word or two on the table is fine.
             guard remaining.count < 3 || Double(remaining.count) <= 0.2 * Double(text.count) else { return nil }
             return movedOut(by: offsets)
@@ -106,6 +110,11 @@ public struct ReceiptCropper: Sendable {
 
         func contains(_ point: CGPoint) -> Bool {
             (0..<4).allSatisfy { distance(of: point, outsideEdge: $0) <= 0 }
+        }
+
+        private func isLevel(_ a: Outline, with b: Outline) -> Bool {
+            let height = hypot(b.topLeft.x - b.bottomLeft.x, b.topLeft.y - b.bottomLeft.y)
+            return abs(distance(of: a.center, outsideEdge: 0) - distance(of: b.center, outsideEdge: 0)) < height / 2
         }
 
         /// Whether the middle of `piece` is between the left and right edges, at any height.

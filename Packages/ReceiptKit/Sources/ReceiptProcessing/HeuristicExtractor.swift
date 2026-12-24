@@ -107,13 +107,60 @@ public struct HeuristicExtractor: FieldExtractor {
     private static let dateShape = try! NSRegularExpression(
         pattern: #"\d+[/.\-]\d+|jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec"#, options: [.caseInsensitive])
 
-    /// Slashes are US order (MM/DD/YYYY, MM/DD/YY); then ISO (YYYY-MM-DD); then day-month-year
-    /// with spaces, dashes or dots. All independent of the device locale; the result is noon
-    /// in the current time zone on the Gregorian calendar. Invalid dates such as 02/30 fall
-    /// through to `NSDataDetector`, whose time-only matches (no day component) are ignored.
+    /// "24. december 2026", "10. maj 2026" and "Dec 18, 2026", in Danish or English.
+    private static let monthName = #"(jan|feb|mar|apr|maj|may|jun|jul|aug|sep|okt|oct|nov|dec)[a-z]*"#
+    private static let dayMonthNameYear = try! NSRegularExpression(
+        pattern: #"\b(\d{1,2})\.?\s*"# + monthName + #"\.?,?\s*(\d{4})\b"#, options: [.caseInsensitive])
+    private static let monthNameDayYear = try! NSRegularExpression(
+        pattern: #"\b"# + monthName + #"\.?\s*(\d{1,2}),?\s+(\d{4})\b"#, options: [.caseInsensitive])
+
+    /// Words before a date that isn't the purchase: until when something can be returned or used.
+    private static let deadline = try! NSRegularExpression(
+        pattern: #"\b(?:inden|senest|byttes|ombyttes|bytte(?:dato|frist)|retur(?:dato|frist|neres)|udløb\w*|gyldig\w*|gavekort"#
+            + #"|return(?:s|ed|able)? (?:by|before|until|date)|exchange(?:s|d)? (?:by|before|until)|until|expir\w*|valid|gift card)\b"#,
+        options: [.caseInsensitive])
+    private static let clock = #"\d{1,2}[:.]\d{2}(?![.\d]*[/.\-]\d)"#
+
+    /// The purchase date: of the dates that aren't a deadline, the first with a time beside it,
+    /// or else the first. Slashes are US order (MM/DD), but day first on a Danish receipt; the
+    /// other order if that isn't a date. All independent of the device locale; the result is
+    /// noon in the current time zone on the Gregorian calendar. Only if there is none does
+    /// `NSDataDetector` get a say; its time-only matches (no day component) are ignored.
     private static func date(in text: String) -> Date? {
-        numericDates(in: text, [(numericDate, 3, 1, 2), (isoDate, 1, 2, 3), (dayMonthYear, 4, 3, 1)]).first
-            ?? detectedDates(in: text).first
+        let monthFirst = Shape(numericDate, year: 3, month: 1, day: 2)
+        let dayFirst = Shape(numericDate, year: 3, month: 2, day: 1)
+        let slashes = impliedCurrency(in: text) == "DKK" ? [dayFirst, monthFirst] : [monthFirst, dayFirst]
+        // Stable: of the two readings of one date with slashes, the preferred one stays first.
+        let found = datesWithRanges(in: text, slashes + [
+            Shape(isoDate, year: 1, month: 2, day: 3), Shape(dayMonthYear, year: 4, month: 3, day: 1),
+            Shape(dayMonthNameYear, year: 3, month: 2, day: 1), Shape(monthNameDayYear, year: 3, month: 1, day: 2),
+        ]).enumerated().sorted {
+            ($0.element.range.lowerBound, $0.offset) < ($1.element.range.lowerBound, $1.offset)
+        }.map(\.element)
+        let candidates = (found.isEmpty ? detectedDatesWithRanges(in: text) : found)
+            .filter { !isDeadline($0.range, in: text) }
+        return (candidates.first { hasTimeBeside($0.range, in: text) } ?? candidates.first)?.date
+    }
+
+    private static func hasTimeBeside(_ range: Range<String.Index>, in text: String) -> Bool {
+        let line = text.lineRange(for: range)
+        return text[range.upperBound..<line.upperBound].range(of: #"^\D{0,10}"# + clock, options: .regularExpression) != nil
+            || text[line.lowerBound..<range.lowerBound].range(of: #"\d{1,2}[:.]\d{2}\D{0,6}$"#, options: .regularExpression) != nil
+    }
+
+    /// Whether a deadline word comes before the date on its line, or ends the line above it.
+    private static func isDeadline(_ range: Range<String.Index>, in text: String) -> Bool {
+        func words(in part: Range<String.Index>) -> [NSTextCheckingResult] {
+            deadline.matches(in: text, range: NSRange(part, in: text))
+        }
+        let line = text.lineRange(for: range)
+        if !words(in: line.lowerBound..<range.lowerBound).isEmpty { return true }
+        guard line.lowerBound > text.startIndex,
+              !text[line.lowerBound..<range.lowerBound].contains(where: { $0.isLetter || $0.isNumber })
+        else { return false }
+        let above = text.lineRange(for: text.index(before: line.lowerBound)..<line.lowerBound)
+        guard let last = words(in: above).last, let end = Range(last.range, in: text)?.upperBound else { return false }
+        return !text[end..<above.upperBound].contains { $0.isLetter || $0.isNumber }
     }
 
     /// 24-11-26, 24.11.26. Not used to find the date, only to check one.
@@ -122,10 +169,11 @@ public struct HeuristicExtractor: FieldExtractor {
     /// Every date the text could be read to contain, for checking the model's answer. Slashes
     /// are read in both orders.
     static func possibleDates(in text: String) -> [Date] {
-        numericDates(in: text, [
-            (numericDate, 3, 1, 2), (numericDate, 3, 2, 1), (isoDate, 1, 2, 3),
-            (dayMonthYear, 4, 3, 1), (dayMonthShortYear, 4, 3, 1),
-        ]) + detectedDates(in: text)
+        (datesWithRanges(in: text, [
+            Shape(numericDate, year: 3, month: 1, day: 2), Shape(numericDate, year: 3, month: 2, day: 1),
+            Shape(isoDate, year: 1, month: 2, day: 3), Shape(dayMonthYear, year: 4, month: 3, day: 1),
+            Shape(dayMonthShortYear, year: 4, month: 3, day: 1),
+        ]) + detectedDatesWithRanges(in: text)).map(\.date)
     }
 
     /// The printed date the model misread as `date`, if it made one of the mistakes it is known
@@ -150,17 +198,37 @@ public struct HeuristicExtractor: FieldExtractor {
         }
     }
 
-    /// The valid dates of these shapes, in the order of the shapes, then of the text. `year`,
-    /// `month` and `day` are capture groups.
-    private static func numericDates(
-        in text: String, _ shapes: [(regex: NSRegularExpression, year: Int, month: Int, day: Int)]
-    ) -> [Date] {
+    /// A way to print a date; `year`, `month` and `day` are capture groups.
+    private struct Shape {
+        let regex: NSRegularExpression
+        let year, month, day: Int
+
+        init(_ regex: NSRegularExpression, year: Int, month: Int, day: Int) {
+            self.regex = regex
+            self.year = year
+            self.month = month
+            self.day = day
+        }
+    }
+
+    private static let months = ["jan", "feb", "mar", "apr", "maj", "jun", "jul", "aug", "sep", "okt", "nov", "dec"]
+
+    private static func number(ofMonth name: String) -> Int? {
+        let name = ["may": "maj", "oct": "okt"][name.lowercased()] ?? name.lowercased()
+        return months.firstIndex(of: name).map { $0 + 1 }
+    }
+
+    /// The valid dates of these shapes, in the order of the shapes, then of the text.
+    private static func datesWithRanges(in text: String, _ shapes: [Shape]) -> [(date: Date, range: Range<String.Index>)] {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = .current
         return shapes.flatMap { shape in
             shape.regex.matches(in: text, range: NSRange(text.startIndex..., in: text)).compactMap { match in
-                func part(_ i: Int) -> Int? { Range(match.range(at: i), in: text).flatMap { Int(text[$0]) } }
-                guard let rawYear = part(shape.year), let month = part(shape.month), let day = part(shape.day)
+                func part(_ i: Int) -> Int? {
+                    Range(match.range(at: i), in: text).flatMap { Int(text[$0]) ?? number(ofMonth: String(text[$0])) }
+                }
+                guard let rawYear = part(shape.year), let month = part(shape.month), let day = part(shape.day),
+                      let range = Range(match.range, in: text)
                 else { return nil }
                 let year = rawYear < 100 ? 2000 + rawYear : rawYear
                 // Rejects month/day out of range and days the month doesn't have.
@@ -168,18 +236,18 @@ public struct HeuristicExtractor: FieldExtractor {
                       let date = calendar.date(from: DateComponents(year: year, month: month, day: day, hour: 12)),
                       calendar.component(.day, from: date) == day
                 else { return nil }
-                return date
+                return (date, range)
             }
         }
     }
 
-    private static func detectedDates(in text: String) -> [Date] {
+    private static func detectedDatesWithRanges(in text: String) -> [(date: Date, range: Range<String.Index>)] {
         guard let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.date.rawValue) else { return [] }
         return detector.matches(in: text, range: NSRange(text.startIndex..., in: text)).compactMap { match in
-            guard let r = Range(match.range, in: text) else { return nil }
+            guard let r = Range(match.range, in: text), let date = match.date else { return nil }
             let matched = String(text[r])
             guard dateShape.firstMatch(in: matched, range: NSRange(matched.startIndex..., in: matched)) != nil else { return nil }
-            return match.date
+            return (date, r)
         }
     }
 

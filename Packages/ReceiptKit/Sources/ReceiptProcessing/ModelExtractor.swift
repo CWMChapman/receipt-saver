@@ -85,11 +85,26 @@ extension ExtractedFieldValues {
     private static func decimal(from s: String?) -> Decimal? {
         guard var t = clean(s) else { return nil }
         // A currency printed with the amount ("920,00DKK", "kr. 99,95", "$12.50") is not part of it.
-        t = t.replacingOccurrences(of: #"^\s*(?:[$€£]|kr\.?|[A-Za-z]{3})\s*|\s*(?:[$€£]|kr\.?|[A-Za-z]{3})\s*$"#,
-                                   with: "", options: [.regularExpression, .caseInsensitive])
+        let currency = #"^\s*(?:[$€£]|kr\.?|[A-Za-z]{3})\s*|\s*(?:[$€£]|kr\.?|[A-Za-z]{3})\s*$"#
+        t = t.replacingOccurrences(of: currency, with: "", options: [.regularExpression, .caseInsensitive])
+        // A refund, with the minus on either side of the amount or the currency.
+        let isNegative = t.hasPrefix("-") || t.hasSuffix("-")
+        t = t.trimmingCharacters(in: CharacterSet(charactersIn: "- "))
+        t = t.replacingOccurrences(of: currency, with: "", options: [.regularExpression, .caseInsensitive])
+        // "1 234,50"
+        t = t.replacingOccurrences(of: #"(?<=\d) (?=\d{3}(?:\D|$))|(?<=[.,]) "#, with: "", options: .regularExpression)
+        guard let value = amount(t) else { return nil }
+        return isNegative ? -value : value
+    }
+
+    private static func amount(_ text: String) -> Decimal? {
+        // "2 x 12.50" is not one amount.
+        guard text.allSatisfy({ $0.isNumber || $0 == "." || $0 == "," }) else { return nil }
         // "920,00" and "1.234,50" as well as "1,234.50".
-        if let value = HeuristicExtractor.decimal(t) { return value }
-        t = t.replacingOccurrences(of: ",", with: "")
+        if let value = HeuristicExtractor.decimal(text) { return value }
+        // "49,5"
+        let isDecimalComma = text.range(of: #"^\d+,\d$"#, options: .regularExpression) != nil
+        let t = text.replacingOccurrences(of: ",", with: isDecimalComma ? "." : "")
         guard !t.isEmpty else { return nil }
         // Decimal(string:) accepts a numeric prefix, so require the whole string to be a number.
         let scanner = Scanner(string: t)
@@ -127,7 +142,7 @@ public struct ModelExtractor: FieldExtractor {
             values.merchantName = nil
         }
         // A known store settles the name's extent, but doesn't replace a different name.
-        if let known = KnownStores.name(in: text), values.merchantName.map({ KnownStores.overlap($0, known) }) ?? true {
+        if let known = KnownStores.name(in: text), values.merchantName.map({ KnownStores.extent(of: $0, isSettledBy: known) }) ?? true {
             values.merchantName = known
         }
         values.merchantAddress = values.merchantAddress.flatMap(address)

@@ -65,6 +65,14 @@ import Testing
         #expect(box(300...600, 200...800).expanded(toInclude: inside + lines(5, at: 700...900), in: size) == nil)
     }
 
+    /// The price column: few pieces, but on the same lines as the names.
+    @Test func givesUpWhenTextLevelWithTheReceiptIsOutside() {
+        let names = (0..<20).map { i in box(350...500, (220 + 28 * Double(i))...(235 + 28 * Double(i))) }
+        let prices = names.prefix(3).map { box(700...760, $0.bottomLeft.y...$0.topLeft.y) }
+        #expect(box(300...600, 200...800).expanded(toInclude: names + prices, in: size) == nil)
+        #expect(box(300...600, 200...800).expanded(toInclude: names + prices.prefix(2), in: size) != nil)
+    }
+
     @Test func givesUpWhenABarcodeIsElsewhere() {
         #expect(box(300...600, 200...800).expanded(toInclude: inside, barcodes: [box(700...900, 300...400)], in: size) == nil)
         #expect(isClose(box(300...600, 200...800).expanded(toInclude: inside, barcodes: [box(350...500, 300...400)], in: size),

@@ -31,6 +31,15 @@ import ReceiptCore
         #expect(KnownStores.name(in: "Normal\nCafé") == nil)
     }
 
+    /// Salling is also a place, and Irma a person.
+    @Test func aKnownNameBelowAnotherLineIsNotTheStore() async throws {
+        #expect(KnownStores.name(in: "Café Eksempel\nLidl\nEksempelvej 1") == nil)
+        let h = HeuristicExtractor()
+        #expect(try await h.extract(from: "Café Eksempel\nSalling\nEksempelvej 1").merchantName == "Café Eksempel")
+        #expect(try await h.extract(from: "Betjent af\nIrma\nKiosken").merchantName != "Irma")
+        #expect(try await h.extract(from: "Irma\nEksempelvej 1").merchantName == "Irma")
+    }
+
     // On Danish receipts "Netto" also labels the pre-tax amount.
     @Test func nettoAmountIsNotTheStore() {
         #expect(KnownStores.name(in: "Kiosken\nKaffe 25,00\nNetto\n20,00") == nil)
@@ -61,6 +70,24 @@ import ReceiptCore
     @Test func aDifferentNameFromTheModelStands() {
         #expect(values(.init(merchantName: "Power Yoga Studio"), "Power Yoga Studio\n1 Main St").merchantName == "Power Yoga Studio")
         #expect(values(.init(merchantName: "Café Eksempel"), "Café Eksempel\nSalling\nEksempelvej 1").merchantName == "Café Eksempel")
+    }
+
+    @Test func aNameThatOnlyContainsAKnownStoreStands() {
+        #expect(values(.init(merchantName: "Salling Boghandel"), "Boghandel\nSalling").merchantName == "Salling Boghandel")
+        #expect(values(.init(merchantName: "Café Irma"), "Café\nIrma").merchantName == "Café Irma")
+        #expect(values(.init(merchantName: "Café Lidl"), "Lidl\nCafé").merchantName == "Café Lidl")
+    }
+
+    @Test(arguments: [
+        ("-49.95", "-49.95"), ("-49,95", "-49.95"), ("49,95-", "-49.95"), ("-kr. 49,95", "-49.95"), ("49,5", "49.5"),
+        ("1.234,50", "1234.5"), ("1 234,50 kr", "1234.5"), ("1,234", "1234"), ("920,00DKK", "920"),
+    ])
+    func totalsKeepSignAndDecimals(printed: String, expected: String) {
+        #expect(values(.init(totalAmount: printed), "").total == Decimal(string: expected))
+    }
+
+    @Test func aCalculationIsNotATotal() {
+        #expect(values(.init(totalAmount: "2 x 12.50"), "").total == nil)
     }
 
     @Test func knownStoreReplacesAnItem() {

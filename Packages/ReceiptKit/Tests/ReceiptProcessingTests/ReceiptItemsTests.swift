@@ -68,6 +68,36 @@ import Testing
         #expect(items("BUTIK\nKONTANT 25,95\nI ALT 25,95", "25.95") == nil)
     }
 
+    /// The sum is right, but the names belong to the prices above them.
+    @Test func pricesAboveTheirNamesGiveNothing() {
+        #expect(items("SHOP\n1 Main St\n123456 99.00\nDRILL\n234567 5.00\nTAPE\nTOTAL 104.00", "104") == nil)
+        #expect(items("BUTIK\n1 x 25,00 25,00\nSMØR\n1 x 10,00 10,00\nBRØD\nTOTAL 35,00", "35") == nil)
+    }
+
+    @Test(arguments: ["MASTER CARD", "CONTACTLESS", "BANKKORT", "SUBTOT", "SUM", "BELØB", "VARER I ALT"])
+    func aSumOrPaymentIsNotAnItem(label: String) {
+        #expect(items("BUTIK\nSMØR 2O,00\n\(label) 20,00\nTOTAL 20,00", "20") == nil)
+        #expect(items("BUTIK\nSMØR\n\(label) 20,00\nTOTAL 20,00", "20") == nil)
+    }
+
+    @Test func netAndTaxAreNotItems() {
+        #expect(items("BUTIK\nNETTO 80,00\n25% MOMS 20,00\nTOTAL 100,00", "100") == nil)
+    }
+
+    /// The rest happens to add up without it.
+    @Test func aMisreadPriceGivesNothing() {
+        #expect(items("BUTIK\nPOSE O,00\nSMØR 20,00\nTOTAL 20,00", "20") == nil)
+    }
+
+    @Test func weighedGoodsKeepTheirName() {
+        #expect(items("BUTIK\nBANANER\n0,456 kg x 20,00 9,12\nTOTAL 9,12", "9.12") == ["BANANER 9.12"])
+        #expect(items("SHOP\nBANANAS\n1.20 lb @ 0.59 /lb 0.71\nTOTAL 0.71", "0.71") == ["BANANAS 0.71"])
+    }
+
+    @Test func aCountBeforeTheNameIsPartOfIt() {
+        #expect(items("SHOP\nOpen daily\n2 X SODA 5.00\nTOTAL 5.00", "5") == ["2 X SODA 5"])
+    }
+
     @Test func currencyAndTaxMarksAroundTheAmount() {
         #expect(items("SHOP\nMILK $2.50 T\nCOUPON -$0.50\nBREAK 3.00 USD\nTOTAL $5.00", "5") == ["MILK 2.5", "COUPON -0.5", "BREAK 3"])
     }
