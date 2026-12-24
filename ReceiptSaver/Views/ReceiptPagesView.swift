@@ -3,7 +3,7 @@ import CoreGraphics
 
 /// The receipt's page images, pageable and zoomable (pinch or trackpad magnify, double-tap
 /// to zoom in where tapped and again to zoom out, drag to pan while zoomed). A paged
-/// `TabView` on iPhone and iPad; on the Mac a horizontally paging scroll view with
+/// `TabView` on iPhone and iPad, where the system zooms and pans (`ZoomableImageView`); on the Mac a horizontally paging scroll view with
 /// previous/next buttons.
 /// Embedded, a single tap calls `onOpenPage` with the page shown. Full screen, pages load
 /// at full resolution so small print stays sharp when zoomed.
@@ -103,6 +103,7 @@ private struct ZoomablePage: View {
 
     @State private var image: CGImage?
     @State private var didFail = false
+    #if os(macOS)
     @State private var zoom: CGFloat = 1
     @State private var gestureZoom: CGFloat = 1
     @State private var offset: CGSize = .zero
@@ -111,19 +112,25 @@ private struct ZoomablePage: View {
 
     private static let maxZoom: CGFloat = 8
     private static let doubleTapZoom: CGFloat = 3
+    #endif
 
-    private var label: Text {
-        count > 1 ? Text("Receipt page \(number) of \(count)") : Text("Receipt image")
+    private var label: String {
+        count > 1 ? String(localized: "Receipt page \(number) of \(count)") : String(localized: "Receipt image")
     }
 
+    #if os(macOS)
     private var effectiveZoom: CGFloat {
         min(Self.maxZoom, max(1, zoom * gestureZoom))
     }
+    #endif
 
     var body: some View {
         Group {
             if let image {
-                Image(image, scale: 1, label: label)
+                #if os(iOS)
+                ZoomableImageView(image: image, label: label, onTap: onTap)
+                #else
+                Image(image, scale: 1, label: Text(label))
                     .resizable()
                     .scaledToFit()
                     .scaleEffect(effectiveZoom)
@@ -147,6 +154,7 @@ private struct ZoomablePage: View {
                         }
                         if zoom == 1 { offset = .zero }
                     }
+                #endif
             } else if didFail {
                 ContentUnavailableView("Image Unavailable", systemImage: "photo",
                                        description: Text("This page's image couldn't be loaded."))
@@ -162,6 +170,7 @@ private struct ZoomablePage: View {
         }
     }
 
+    #if os(macOS)
     private var magnify: some Gesture {
         MagnifyGesture()
             .onChanged { gestureZoom = $0.magnification }
@@ -200,4 +209,5 @@ private struct ZoomablePage: View {
             offset = .zero
         }
     }
+    #endif
 }

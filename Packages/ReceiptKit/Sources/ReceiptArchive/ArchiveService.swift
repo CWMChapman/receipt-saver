@@ -74,6 +74,14 @@ public struct ArchiveService: Sendable {
         self.images = images
     }
 
+    func allRecords() async throws -> [ReceiptRecord] {
+        try await store.allRecords()
+    }
+
+    func imageURL(_ fileName: String, receipt id: UUID) -> URL {
+        images.url(for: fileName, receipt: id)
+    }
+
     // MARK: - Export
 
     /// Writes `ReceiptSaver Export yyyy-MM-dd HHmm/` (with " 2", " 3", ... appended if

@@ -10,6 +10,7 @@ import ReceiptProcessing
 /// receipt's reminders, marks it reviewed and closes. Cancel discards.
 struct ReceiptEditView: View {
     @Environment(AppModel.self) private var app
+    @Environment(WindowState.self) private var window: WindowState?
     @Environment(\.dismiss) private var dismiss
 
     private let receiptID: UUID
@@ -122,6 +123,10 @@ struct ReceiptEditView: View {
             }
         }
         .interactiveDismissDisabled(fields != original)
+        // Stays set until the sheet closes, even if the fields are changed back: a waiting
+        // request must not close the sheet while the user is typing.
+        .onChange(of: fields) { window?.hasUnsavedEdits = true }
+        .onDisappear { window?.hasUnsavedEdits = false }
     }
 
     private var currencySymbol: String {

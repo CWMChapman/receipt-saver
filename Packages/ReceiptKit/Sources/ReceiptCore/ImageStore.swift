@@ -54,7 +54,8 @@ public struct ImageStore: Sendable {
 
     /// Writes `page-0.heic` ... and `thumbnail.heic`; returns the page file names.
     /// On failure the partially written folder is removed.
-    /// Encoding is slow, so it runs off the caller's actor, the files in parallel.
+    /// Encoding is slow, so it runs off the caller's actor, a few files at a time:
+    /// each takes as much memory again as its page.
     @concurrent
     public func savePages(_ pages: [CGImage], for id: UUID) async throws -> [String] {
         guard let first = pages.first else { throw StoreError.noPages }
@@ -64,7 +65,8 @@ public struct ImageStore: Sendable {
         do {
             // Leaves only once every child has finished, so the cleanup below can't race a write.
             try await withThrowingTaskGroup(of: Void.self) { group in
-                for (name, page) in zip(names, pages) {
+                for (index, (name, page)) in zip(names, pages).enumerated() {
+                    if index >= 3 { try await group.next() }
                     group.addTask { try write(page, to: url(for: name, receipt: id)) }
                 }
                 group.addTask { try write(Self.thumbnail(of: first), to: thumbnailURL(for: id)) }

@@ -25,6 +25,8 @@ public struct ReceiptRecord: Codable, Equatable, Sendable {
     public var tagNames: [String]
     /// Optional in the archive: older archives have no such key and decode as nil.
     public var processedAt: Date?
+    /// Optional in the archive for the same reason.
+    public var warrantyUntil: Date?
 
     public init(_ receipt: Receipt) {
         id = receipt.id
@@ -49,6 +51,7 @@ public struct ReceiptRecord: Codable, Equatable, Sendable {
         userEditedFields = receipt.userEditedFields
         tagNames = receipt.tagNames
         processedAt = receipt.processedAt
+        warrantyUntil = receipt.warrantyUntil
     }
 
     /// Copies every field, `id` and timestamps included, onto the model.
@@ -75,6 +78,7 @@ public struct ReceiptRecord: Codable, Equatable, Sendable {
         receipt.userEditedFields = userEditedFields
         receipt.tagNames = tagNames
         receipt.processedAt = processedAt
+        receipt.warrantyUntil = warrantyUntil
     }
 }
 

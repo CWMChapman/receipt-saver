@@ -116,6 +116,65 @@ private func fixture(_ name: String) throws -> String {
         }
     }
 
+    private func day(_ text: String) async throws -> String? {
+        try await HeuristicExtractor().extract(from: text).purchaseDate.map {
+            var calendar = Calendar(identifier: .gregorian)
+            calendar.timeZone = .current
+            let c = calendar.dateComponents([.year, .month, .day], from: $0)
+            return String(format: "%04d-%02d-%02d", c.year!, c.month!, c.day!)
+        }
+    }
+
+    /// The return-by date, the reminders and the widget all follow from the purchase date.
+    @Test(arguments: [
+        ("24. december 2026 12:40\nByttes inden 24-01-2027", "2026-12-24"),
+        ("24-12-2026 12:40\nByttes inden 2027-01-31", "2026-12-24"),
+        ("10. maj 2026\nByttes inden 10-06-2026", "2026-05-10"),
+        ("Byttes inden 24-01-2027\n24-12-2026", "2026-12-24"),
+        ("Byttes senest\n24-01-2027\n24-12-2026 12:40", "2026-12-24"),
+        ("Dato 24-12-2026 byttes inden 24-01-2027", "2026-12-24"),
+        ("Return by 01/17/2027\nDec 18, 2026", "2026-12-18"),
+        ("Gavekort gyldigt til 2027-12-24\n24. okt. 2026", "2026-10-24"),
+        ("Medlem siden 01-02-2020\n24-12-2026 12:40", "2026-12-24"),
+    ])
+    func theDeadlineIsNotThePurchase(text: String, expected: String) async throws {
+        #expect(try await day(text) == expected)
+    }
+
+    /// Streets that start like a month, with a house number and a postcode.
+    @Test(arguments: [
+        "Marievej 12, 2610 Rødovre", "Marielundvej 30\n2730 Herlev", "Augustenborggade 12\n8000 Aarhus C",
+        "Julivej 5 4000 Roskilde", "Maj 5 4000 Roskilde", "1 Marts Plads 4\n2000 Frederiksberg",
+    ])
+    func anAddressIsNotADate(address: String) async throws {
+        #expect(try await day("KIOSKEN\n\(address)\n24.12.2026") == "2026-12-24")
+    }
+
+    @Test(arguments: [
+        "Betalt med gavekort\n24-12-2026 14:32", "PAID BY GIFT CARD\n12/24/2026 14:32", "GIFT CARD 12/24/2026 14:32",
+        "Byttes inden 14 dage fra 24.12.2026", "Returns valid 30 days from 12/24/2026", "NOT VALID WITHOUT RECEIPT 12/24/2026",
+        "Order date 12/24/2026\nPickup 12/28/2026 10:00 AM", "Ordredato 24.12.2026\nAfhentes 28.12.2026 kl. 10:00",
+        "Dato 24.12.2026\nNytårsaften 31.12.2026 kl. 10:00 - 14:00", "24.12.2026\nPeriode 01.01.2027 kr. 25.00",
+        "24.12.2026\nLevering 28.12.2026 10:00",
+    ])
+    func thePurchaseDateIsKept(text: String) async throws {
+        #expect(try await day(text) == "2026-12-24")
+    }
+
+    @Test func aGreetingIsNotTheStore() async throws {
+        #expect(try await HeuristicExtractor().extract(from: "KUNDEKVITTERING\nCorner Cafe").merchantName == "Corner Cafe")
+    }
+
+    @Test func onlyADeadlineIsNoPurchaseDate() async throws {
+        #expect(try await day("Kiosken\nByttes inden 24-01-2027") == nil)
+    }
+
+    @Test func slashesAreDayFirstOnADanishReceipt() async throws {
+        #expect(try await day("CVR 12345678\n03/04/2026") == "2026-04-03")
+        #expect(try await day("03/04/2026") == "2026-03-04")
+        #expect(try await day("24/12/2026") == "2026-12-24")
+    }
+
     @Test func invalidNumericDateIsRejected() async throws {
         let r = try await HeuristicExtractor().extract(from: "02/30/2026")
         var calendar = Calendar(identifier: .gregorian)

@@ -1,6 +1,7 @@
 import Foundation
 import SwiftData
 
+/// What the first version of the app stored. Never change it: databases out there look like this.
 public enum SchemaV1: VersionedSchema {
     public static let versionIdentifier = Schema.Version(1, 0, 0)
     public static var models: [any PersistentModel.Type] { [Receipt.self, MerchantPolicy.self] }
@@ -70,6 +71,3 @@ public enum SchemaV1: VersionedSchema {
         }
     }
 }
-
-public typealias Receipt = SchemaV1.Receipt
-public typealias MerchantPolicy = SchemaV1.MerchantPolicy

@@ -97,6 +97,18 @@ struct ReceiptListView: View {
                 emptyState
             }
         }
+        .safeAreaInset(edge: .bottom) {
+            if window.photoImports > 0 {
+                HStack(spacing: 8) {
+                    ProgressView().controlSize(.small)
+                    Text("Importing photos…")
+                }
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .padding(8)
+                .accessibilityElement(children: .combine)
+            }
+        }
         .receiptDropDestination(window: window, app: app)
         .searchable(text: $window.filter.text, prompt: Text("Search store, item, amount"))
         .navigationTitle(SidebarItem(filter: window.filter).title)
@@ -118,6 +130,13 @@ struct ReceiptListView: View {
                     window.importReceipts()
                 } label: {
                     Label("Import", systemImage: "square.and.arrow.down")
+                }
+            }
+            ToolbarItem(placement: .secondaryAction) {
+                Button {
+                    window.choosePhotos()
+                } label: {
+                    Label("Choose from Photos", systemImage: "photo.on.rectangle")
                 }
             }
         }

@@ -2,6 +2,7 @@ import SwiftUI
 import UniformTypeIdentifiers
 import ReceiptArchive
 import ReceiptCore
+import ReceiptGlance
 #if os(macOS)
 import AppKit
 #endif
@@ -30,6 +31,16 @@ struct SettingsView: View {
     @State private var exportedFolder: URL?
     @State private var importSummary: ImportSummary?
 
+    // One year
+    @State private var years: [Int] = []
+    @State private var year = 0
+    @State private var yearTag: String?
+    @State private var yearResult: YearExportResult?
+
+    /// Shared files that couldn't be added.
+    @State private var keptFiles: [URL] = []
+    @State private var fileToDelete: URL?
+
     @State private var errorMessage: String?
 
     private struct TagDeletion: Identifiable {
@@ -39,7 +50,7 @@ struct SettingsView: View {
     }
 
     private enum FolderAction {
-        case export, `import`
+        case export, `import`, year
     }
 
     var body: some View {
@@ -48,6 +59,12 @@ struct SettingsView: View {
             remindersSection
             tagsSection
             dataSection
+            if !years.isEmpty { yearSection }
+            if !keptFiles.isEmpty { keptFilesSection }
+        }
+        .task {
+            keptFiles = GlanceStorage.inbox?.setAsideFiles() ?? []
+            await loadYears()
         }
         .formStyle(.grouped)
         .onChange(of: leadDays) { app.reminderLeadDaysChanged() }
@@ -222,7 +239,7 @@ struct SettingsView: View {
             if let runningAction {
                 HStack {
                     ProgressView()
-                    Text(runningAction == .export ? "Exporting…" : "Importing…")
+                    Text(runningAction == .import ? "Importing…" : "Exporting…")
                 }
                 .accessibilityElement(children: .combine)
             } else if let exportedFolder {
@@ -234,6 +251,108 @@ struct SettingsView: View {
             Text("Export saves every receipt, its images and a spreadsheet in a new folder inside the folder you choose, such as one in iCloud Drive. Import reads such a folder back; a receipt you already have is replaced only by a newer copy.")
         }
         .disabled(runningAction != nil)
+    }
+
+    private var yearSection: some View {
+        Section {
+            Picker("Year", selection: $year) {
+                ForEach(years, id: \.self) { Text(verbatim: String($0)).tag($0) }
+            }
+            Picker("Tag", selection: $yearTag) {
+                Text("All Receipts").tag(String?.none)
+                ForEach(app.tags.tags, id: \.name) { Text(verbatim: $0.name).tag(Optional($0.name)) }
+            }
+            Button {
+                pickFolder(for: .year)
+            } label: {
+                Label("Export This Year…", systemImage: "calendar")
+            }
+            if let yearResult {
+                VStack(alignment: .leading, spacing: 6) {
+                    exportResult(yearResult.folder)
+                    Text(verbatim: Self.yearMessage(yearResult))
+                        .foregroundStyle(.secondary)
+                }
+            }
+        } header: {
+            Text("One Year, for Taxes or an HSA")
+        } footer: {
+            Text("Saves a PDF of each receipt and a spreadsheet with totals. It isn't a backup: use Export All Receipts for that.")
+        }
+        .disabled(runningAction != nil)
+        .onChange(of: year) { yearResult = nil }
+        .onChange(of: yearTag) { yearResult = nil }
+    }
+
+    /// What was exported, and what the user should know is missing from it.
+    private static func yearMessage(_ result: YearExportResult) -> String {
+        var lines = [String(inflecting: AttributedString(localized: "^[\(result.receipts) receipt](inflect: true) exported."))]
+        if result.returned > 0 {
+            lines.append(String(localized: "Returned, so not in the totals: \(result.returned)"))
+        }
+        if result.undated > 0 {
+            lines.append(String(localized: "Left out because they have no purchase date: \(result.undated)"))
+        }
+        if result.withoutTotal > 0 {
+            lines.append(String(localized: "Listed without a total: \(result.withoutTotal)"))
+        }
+        if result.missingImages > 0 {
+            lines.append(String(localized: "Listed without a PDF because an image is missing: \(result.missingImages)"))
+        }
+        return lines.joined(separator: "\n")
+    }
+
+    private var keptFilesSection: some View {
+        Section {
+            ForEach(keptFiles, id: \.self) { file in
+                HStack {
+                    ShareLink(item: file) {
+                        Label {
+                            Text("Shared \((SharedInbox.dateShared(file) ?? .now).formatted(date: .abbreviated, time: .shortened))")
+                        } icon: {
+                            Image(systemName: "doc.badge.ellipsis")
+                        }
+                    }
+                    Spacer()
+                    Button("Try Again") {
+                        try? GlanceStorage.inbox?.putBack(file)
+                        keptFiles.removeAll { $0 == file }
+                        Task {
+                            await app.importSharedFiles()
+                            keptFiles = GlanceStorage.inbox?.setAsideFiles() ?? []
+                        }
+                    }
+                    Button(role: .destructive) {
+                        fileToDelete = file
+                    } label: {
+                        Label("Delete", systemImage: "trash")
+                            .labelStyle(.iconOnly)
+                    }
+                    .confirmationDialog(
+                        "Delete this file?",
+                        isPresented: Binding { fileToDelete == file } set: { if !$0 { fileToDelete = nil } },
+                        titleVisibility: .visible
+                    ) {
+                        Button("Delete", role: .destructive) {
+                            try? GlanceStorage.inbox?.remove(file)
+                            keptFiles.removeAll { $0 == file }
+                        }
+                    } message: {
+                        Text("It may be the only copy.")
+                    }
+                }
+                .buttonStyle(.borderless)
+            }
+        } header: {
+            Text("Shared Files That Couldn't Be Added")
+        } footer: {
+            Text("Tap a file to save or open it somewhere else. A PDF with a password can't be added.")
+        }
+    }
+
+    private func loadYears() async {
+        years = await app.exportableYears()
+        if !years.contains(year) { year = years.first ?? 0 }
     }
 
     private func exportResult(_ folder: URL) -> some View {
@@ -315,9 +434,23 @@ struct SettingsView: View {
             } catch {
                 errorMessage = String(localized: "The receipts couldn't be exported.")
             }
+        case .year:
+            yearResult = nil
+            // The tag may have been renamed or deleted since it was chosen.
+            guard yearTag == nil || app.tags.tags.contains(where: { $0.name == yearTag }) else {
+                yearTag = nil
+                errorMessage = String(localized: "That tag no longer exists. Choose another.")
+                return
+            }
+            do {
+                yearResult = try await app.exportYear(year, tag: yearTag, to: folder)
+            } catch {
+                errorMessage = String(localized: "The receipts couldn't be exported.")
+            }
         case .import:
             do {
                 importSummary = try await app.importArchive(at: folder)
+                await loadYears()
             } catch let error as ArchiveError {
                 errorMessage = Self.message(for: error)
             } catch {

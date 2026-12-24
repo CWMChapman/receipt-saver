@@ -32,15 +32,30 @@ final class AppModel {
     /// Map previews of receipts' printed addresses, cached in Caches/MapSnapshots
     /// (the cache creates the folder on its first write).
     let mapSnapshots: MapSnapshotCache
+    /// Nil when nothing should reach the system's search: previews and temporary storage.
+    @ObservationIgnored private let spotlight: SpotlightIndexer?
+    /// Nil in the same cases.
+    @ObservationIgnored private let widgets: WidgetUpdater?
+    @ObservationIgnored private var changeListener: Task<Void, Never>?
+    @ObservationIgnored var isImportingSharedFiles = false
+    /// When the last full Spotlight pass was started; nil until the first since launch.
+    @ObservationIgnored private var lastSpotlightPass: Date?
+    @ObservationIgnored private var dayChanges: Task<Void, Never>?
 
     // One-shot requests from outside any window (notification tap, App Intents — Task 17).
     // The active window consumes each one and clears it, so only one window reacts.
     /// Show this receipt.
     var requestedSelection: UUID?
+    /// Show the whole list, searched for this text (empty shows everything).
+    var requestedSearch: String?
     /// Start a scan (the Mac imports instead).
     var scanRequested = false
     /// Open the file importer.
     var importRequested = false
+    /// Whether any request is still waiting for a window to take it.
+    var hasPendingRequest: Bool {
+        requestedSelection != nil || requestedSearch != nil || scanRequested || importRequested
+    }
 
     /// A user-facing error message, shown in an alert and cleared when dismissed.
     var lastError: String?
@@ -50,6 +65,7 @@ final class AppModel {
     @ObservationIgnored private var reminderSelection: ReminderSelection.Selection?
     @ObservationIgnored private var didRequestNotificationAuthorization = false
     @ObservationIgnored private var reconcileDebounce: Task<Void, Never>?
+    @ObservationIgnored private var warrantyReminders: Task<Void, Never>?
     @ObservationIgnored private var didScheduleLaunchReconcile = false
 
     // The processing queue: one receipt at a time, first in first out.
@@ -65,7 +81,10 @@ final class AppModel {
     /// Reminders come at 09:00 local time.
     private static let reminderHour = 9
 
-    init(modelContainer: ModelContainer, imageStore: ImageStore, launchError: String? = nil) {
+    init(
+        modelContainer: ModelContainer, imageStore: ImageStore, launchError: String? = nil,
+        sharesWithSystem: Bool = false
+    ) {
         self.modelContainer = modelContainer
         self.imageStore = imageStore
         let store = ReceiptStore(modelContainer: modelContainer, imageStore: imageStore)
@@ -79,6 +98,12 @@ final class AppModel {
         self.tags = TagLibrary(defaults: .standard)
         self.mapSnapshots = MapSnapshotCache(directory: URL.cachesDirectory
             .appendingPathComponent("MapSnapshots", isDirectory: true))
+        self.spotlight = sharesWithSystem
+            ? SpotlightIndexer(
+                store: store,
+                stateURL: URL.applicationSupportDirectory.appendingPathComponent("SpotlightIndexedIDs.json"))
+            : nil
+        self.widgets = sharesWithSystem ? WidgetUpdater(store: store) : nil
         self.lastError = launchError
     }
 
@@ -88,7 +113,7 @@ final class AppModel {
         do {
             let container = try makeModelContainer(inMemory: false)
             let images = try ImageStore.appDefault()
-            return AppModel(modelContainer: container, imageStore: images)
+            return AppModel(modelContainer: container, imageStore: images, sharesWithSystem: true)
         } catch {
             logger.error("Persistent storage unavailable: \(error, privacy: .private)")
             let images = ImageStore(root: FileManager.default.temporaryDirectory
@@ -177,13 +202,53 @@ final class AppModel {
 
     /// Call at launch and whenever the app becomes active: sweeps for unfinished
     /// processing, and the first time also reconciles all reminders a little later, off
-    /// the launch path (without asking for notification permission).
+    /// the launch path (without asking for notification permission). Also keeps Spotlight going.
     func appBecameActive() {
+        followChanges()
+        updateSpotlight()
+        widgets?.update(reloading: true)
+        // Not into temporary storage, where they would be lost.
+        if widgets != nil { Task { await importSharedFiles() } }
         Task {
             await processUnfinishedReceipts()
             guard !didScheduleLaunchReconcile else { return }
             didScheduleLaunchReconcile = true
             scheduleReminderReconcile(after: .seconds(2), requestingAuthorization: false)
+            updateWarrantyReminders(after: .seconds(2))
+        }
+    }
+
+    /// Passes the store's changes, those since launch included, to Spotlight and the widget.
+    /// Both go through here because the stream allows only one reader. Later calls do nothing.
+    private func followChanges() {
+        guard changeListener == nil, spotlight != nil || widgets != nil else { return }
+        changeListener = Task { [weak self, changes = store.changes] in
+            for await change in changes {
+                self?.spotlight?.receive(change)
+                self?.widgets?.update()
+                self?.updateWarrantyReminders(after: .seconds(1))
+            }
+        }
+    }
+
+    /// Re-indexes everything shortly after
+    /// launch and whenever a new day starts (a "Return by" line whose date has
+    /// passed goes away).
+    private func updateSpotlight() {
+        guard let spotlight else { return }
+        if dayChanges == nil {
+            // A Mac window stays active for days, so no activation marks the new day.
+            dayChanges = Task { [weak self] in
+                for await _ in NotificationCenter.default.notifications(named: .NSCalendarDayChanged).map({ _ in () }) {
+                    self?.updateSpotlight()
+                }
+            }
+        }
+        if let last = lastSpotlightPass, Calendar.current.isDateInToday(last) { return }
+        lastSpotlightPass = .now
+        Task(priority: .utility) {
+            try? await Task.sleep(for: .seconds(3))
+            await spotlight.runFullPass()
         }
     }
 
@@ -250,6 +315,23 @@ final class AppModel {
         return try await archiveService.export(to: parent, tags: tags.tags)
     }
 
+    /// The years that have receipts, newest first.
+    func exportableYears() async -> [Int] {
+        (try? await archiveService.years(calendar: .gregorianCurrent)) ?? []
+    }
+
+    /// Writes one year's receipts as PDFs with a summary, for taxes or an HSA. `tag` nil means all.
+    func exportYear(_ year: Int, tag: String?, to parent: URL) async throws -> YearExportResult {
+        let accessing = parent.startAccessingSecurityScopedResource()
+        defer {
+            if accessing { parent.stopAccessingSecurityScopedResource() }
+        }
+        let name = tag.map { String(localized: "\($0) Receipts \(String(year))") }
+            ?? String(localized: "Receipts \(String(year))")
+        return try await archiveService.exportYear(
+            year, tag: tag, named: name, to: parent, calendar: .gregorianCurrent)
+    }
+
     /// Imports an export folder the user picked. The archive's tags are added to the library
     /// if missing (existing ones keep their color), and reminders are rescheduled in the
     /// background so the summary can show at once.
@@ -262,7 +344,14 @@ final class AppModel {
         for tag in summary.tags {
             tags.add(tag)
         }
-        Task { await self.rescheduleAllReminders() }
+        Task {
+            await self.rescheduleAllReminders()
+            guard let warranties = try? await self.store.warranties(),
+                  warranties.contains(where: { $0.until > .now })
+            else { return }
+            await self.requestNotificationAuthorizationIfNeeded()
+            self.updateWarrantyReminders(after: .zero)
+        }
         return summary
     }
 
@@ -371,6 +460,39 @@ final class AppModel {
         }
     }
 
+    /// Sets or removes a receipt's warranty. The change itself updates the reminders.
+    func setWarranty(until: Date?, on id: UUID) async {
+        do {
+            try await store.setWarranty(until: until, on: id)
+        } catch ReceiptStoreError.notFound {
+            return // Deleted meanwhile.
+        } catch {
+            Self.logger.error("setWarranty failed: \(error, privacy: .private)")
+            lastError = String(localized: "The warranty couldn't be saved.")
+            return
+        }
+        guard until != nil else { return }
+        await requestNotificationAuthorizationIfNeeded()
+        // The pass the change set off may have run before the user answered.
+        updateWarrantyReminders(after: .zero)
+    }
+
+    /// Brings the warranty reminders up to date with every receipt, `delay` after the last
+    /// call. One pass at a time: a newer one waits for one that has already begun.
+    private func updateWarrantyReminders(after delay: Duration) {
+        let previous = warrantyReminders
+        previous?.cancel()
+        warrantyReminders = Task { [store] in
+            await previous?.value
+            guard (try? await Task.sleep(for: delay)) != nil,
+                  let warranties = try? await store.warranties()
+            else { return }
+            await WarrantyReminders(
+                center: UNUserNotificationCenter.current(), hour: Self.reminderHour, calendar: .autoupdatingCurrent
+            ).replaceAll(with: warranties, now: .now)
+        }
+    }
+
     /// Call when the reminder lead time changes. Reschedules everything 0.5 s after the
     /// last change, so stepping through several values reschedules once. Lives here rather
     /// than in Settings so closing Settings right away doesn't lose it.
@@ -422,5 +544,14 @@ final class AppModel {
         } catch {
             Self.logger.error("Notification authorization failed: \(error, privacy: .private)")
         }
+    }
+}
+
+private extension Calendar {
+    /// Tax years are Gregorian whatever calendar the device shows.
+    static var gregorianCurrent: Calendar {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = .current
+        return calendar
     }
 }

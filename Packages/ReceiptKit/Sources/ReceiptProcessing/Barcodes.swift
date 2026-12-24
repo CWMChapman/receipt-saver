@@ -46,6 +46,24 @@ public enum Barcodes {
 
     /// Detects the barcodes on one page; `pageIndex` is recorded on each.
     public static func detect(in page: CGImage, pageIndex: Int) async throws -> [DetectedBarcode] {
+        var found = try await detectWhole(page, pageIndex: pageIndex)
+        let height = Double(page.height)
+        for section in PageSection.sections(width: page.width, height: page.height) {
+            guard let image = page.cropping(to: section.rect) else { continue }
+            for var code in try await detectWhole(image, pageIndex: pageIndex)
+            where !found.contains(where: { $0.payload == code.payload && $0.symbology == code.symbology }) {
+                let box = code.boundingBox
+                let bottom = height - section.rect.maxY
+                code.boundingBox = CGRect(
+                    x: box.minX, y: (bottom + box.minY * section.rect.height) / height,
+                    width: box.width, height: box.height * section.rect.height / height)
+                found.append(code)
+            }
+        }
+        return found
+    }
+
+    private static func detectWhole(_ page: CGImage, pageIndex: Int) async throws -> [DetectedBarcode] {
         try await DetectBarcodesRequest().perform(on: page).compactMap { observation in
             guard let payload = observation.payloadString, !payload.isEmpty else { return nil }
             return DetectedBarcode(

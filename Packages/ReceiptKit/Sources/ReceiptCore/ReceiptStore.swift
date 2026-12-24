@@ -1,5 +1,6 @@
 import CoreGraphics
 import Foundation
+import ReceiptGlance
 import SwiftData
 
 public enum ReceiptStoreError: Error, Equatable, Sendable {
@@ -21,6 +22,14 @@ public enum ImportOutcome: Sendable, Equatable {
     case updated
     /// The local record was as new or newer; it was kept.
     case skipped
+}
+
+/// What Find Receipt should show for a phrase.
+public enum FindResult: Sendable, Equatable {
+    /// Exactly one receipt matches: open it.
+    case open(UUID)
+    /// Several or none match: show the list searched for this text.
+    case list(String)
 }
 
 /// What reminders need to know about a receipt.
@@ -70,10 +79,16 @@ public actor ReceiptStore: ModelActor {
     public nonisolated let modelContainer: ModelContainer
     private let imageStore: ImageStore
 
+    /// The receipts each successful save added, edited or deleted. For one consumer: events
+    /// are divided among several. Events sent before it starts reading are kept.
+    public nonisolated let changes: AsyncStream<ReceiptChange>
+    private let changesContinuation: AsyncStream<ReceiptChange>.Continuation
+
     public init(modelContainer: ModelContainer, imageStore: ImageStore) {
         self.modelExecutor = DefaultSerialModelExecutor(modelContext: ModelContext(modelContainer))
         self.modelContainer = modelContainer
         self.imageStore = imageStore
+        (changes, changesContinuation) = AsyncStream.makeStream()
     }
 
     // MARK: - Create / delete
@@ -202,6 +217,11 @@ public actor ReceiptStore: ModelActor {
         try update(id) { $0.returnStatus = s }
     }
 
+    /// Nil removes the warranty.
+    public func setWarranty(until: Date?, on id: UUID) async throws {
+        try update(id) { $0.warrantyUntil = until }
+    }
+
     public func setPreferredBarcode(index: Int?, on id: UUID) async throws {
         try update(id) { $0.preferredBarcodeIndex = index }
     }
@@ -308,6 +328,15 @@ public actor ReceiptStore: ModelActor {
             .map(ReceiptRecord.init)
     }
 
+    /// Every warranty, in no particular order.
+    public func warranties() async throws -> [Warranty] {
+        var descriptor = FetchDescriptor<Receipt>(predicate: #Predicate { $0.warrantyUntil != nil })
+        descriptor.propertiesToFetch = [\.id, \.merchantName, \.warrantyUntil]
+        return try modelContext.fetch(descriptor).compactMap { receipt in
+            receipt.warrantyUntil.map { Warranty(id: receipt.id, merchantName: receipt.merchantName, until: $0) }
+        }
+    }
+
     /// Every receipt's return-by date and status, in no particular order, without loading
     /// the rest of each record (recognized text, barcodes).
     public func returnStates() async throws -> [ReturnState] {
@@ -316,6 +345,20 @@ public actor ReceiptStore: ModelActor {
         return try modelContext.fetch(descriptor).map {
             ReturnState(id: $0.id, returnByDate: $0.returnByDate, returnStatus: $0.returnStatus)
         }
+    }
+
+    /// What the widget shows: open returns whose last day hasn't passed, soonest first.
+    public func returnsSnapshot(now: Date, calendar: Calendar) async throws -> ReturnsSnapshot {
+        var descriptor = FetchDescriptor<Receipt>()
+        descriptor.propertiesToFetch = [\.id, \.merchantName, \.returnByDate, \.returnStatusRaw]
+        let today = calendar.startOfDay(for: now)
+        let returns = try modelContext.fetch(descriptor).compactMap { receipt -> UpcomingReturn? in
+            guard ReturnWindow.isReturnSoon(receipt, startOfToday: today), let by = receipt.returnByDate
+            else { return nil }
+            let name = receipt.merchantName.flatMap { $0.isEmpty ? nil : $0 }
+            return UpcomingReturn(id: receipt.id, store: name, returnBy: by)
+        }
+        return ReturnsSnapshot(returns: returns)
     }
 
     /// The receipts whose store name normalizes (`MerchantNameNormalizer`) to `key`, in any
@@ -353,6 +396,75 @@ public actor ReceiptStore: ModelActor {
     public func allPolicies() async throws -> [MerchantPolicyRecord] {
         try modelContext.fetch(FetchDescriptor<MerchantPolicy>(sortBy: [SortDescriptor(\.createdAt)]))
             .map(MerchantPolicyRecord.init)
+    }
+
+    /// These receipts, in the order given. Ids with no receipt (deleted since) are left out.
+    public func records(for ids: [UUID]) async throws -> [ReceiptRecord] {
+        let found = try modelContext.fetch(FetchDescriptor<Receipt>(predicate: #Predicate { ids.contains($0.id) }))
+        let byID = Dictionary(found.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        return ids.compactMap { byID[$0].map(ReceiptRecord.init) }
+    }
+
+    public func allReceiptIDs() async throws -> Set<UUID> {
+        var descriptor = FetchDescriptor<Receipt>()
+        descriptor.propertiesToFetch = [\.id]
+        return Set(try modelContext.fetch(descriptor).map(\.id))
+    }
+
+    // MARK: - Search
+
+    /// The receipts, in any collection, that the app's search field would find for `text`,
+    /// newest first. Blank text finds nothing.
+    public func search(text: String, limit: Int) async throws -> [ReceiptRecord] {
+        try matches(text).prefix(limit).map(ReceiptRecord.init)
+    }
+
+    /// The newest receipts in any collection.
+    public func recentRecords(limit: Int) async throws -> [ReceiptRecord] {
+        try newestFirst().prefix(limit).map(ReceiptRecord.init)
+    }
+
+    /// What to show for a phrase typed or spoken to Find Receipt. "Which receipt?" tends to
+    /// be answered "the Target receipt", so filler words count only on receipts that have them
+    /// in the store name, tags or notes ("The Home Depot"). In the recognized text they mean
+    /// nothing: many receipts print "keep this receipt". If no receipt has them, the phrase is
+    /// tried without them. `.list` carries the text that found its receipts.
+    public func find(text: String) async throws -> FindResult {
+        let phrase = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let words = phrase.split(whereSeparator: \.isWhitespace).map(String.init)
+        let fillers = Set(words.map { $0.lowercased() }).intersection(Self.fillerWords)
+        let asGiven = try matches(phrase).filter { fillers.isSubset(of: Self.writtenWords(of: $0)) }
+        if let result = Self.result(asGiven, for: phrase) { return result }
+        let telling = words.filter { !fillers.contains($0.lowercased()) }.joined(separator: " ")
+        return Self.result(try matches(telling), for: telling) ?? .list(phrase)
+    }
+
+    /// The whole words of the store name, tags and notes, lowercased.
+    private static func writtenWords(of receipt: Receipt) -> Set<String> {
+        let text = ([receipt.merchantName ?? "", receipt.notes ?? ""] + receipt.tagNames).joined(separator: " ")
+        return Set(text.lowercased().split(whereSeparator: { !$0.isLetter && !$0.isNumber }).map(String.init))
+    }
+
+    private static let fillerWords: Set<String> = [
+        "a", "an", "the", "my", "from", "for", "receipt", "receipts",
+    ]
+
+    /// Nil when nothing matches.
+    private static func result(_ found: [Receipt], for text: String) -> FindResult? {
+        guard let first = found.first else { return nil }
+        return found.count == 1 ? .open(first.id) : .list(text)
+    }
+
+    private func matches(_ text: String) throws -> [Receipt] {
+        guard text.contains(where: { !$0.isWhitespace }) else { return [] }
+        let matcher = ReceiptSearch.Matcher(filter: ReceiptFilter(text: text), now: .now)
+        return try newestFirst().filter(matcher.matches)
+    }
+
+    /// By purchase date, or when it was added if that is unknown.
+    private func newestFirst() throws -> [Receipt] {
+        try modelContext.fetch(FetchDescriptor<Receipt>())
+            .sorted { ($0.purchaseDate ?? $0.createdAt) > ($1.purchaseDate ?? $1.createdAt) }
     }
 
     // MARK: - Archive import
@@ -516,33 +628,54 @@ public actor ReceiptStore: ModelActor {
            let policy = ReturnWindow.bestPolicy(for: merchant, in: policies) {
             apply(days: policy.returnWindowDays, to: r)
         } else {
-            r.returnByDate = nil
+            if r.returnByDate != nil { r.returnByDate = nil }
             if r.returnStatus == .open { r.returnStatus = .none }
         }
     }
 
     /// Sets return-by = purchase date + `days` when the receipt has a purchase date,
     /// is open or untracked, and its return-by isn't user-edited. Untracked becomes open.
-    /// Returns whether it changed anything.
+    /// Returns whether it changed anything. Assigns only values that differ: SwiftData counts
+    /// setting an equal value as a change, which `save()` would announce.
     @discardableResult
     private func apply(days: Int, to r: Receipt) -> Bool {
         guard let purchase = r.purchaseDate,
               r.returnStatus == .none || r.returnStatus == .open,
               !r.userEditedFields.contains(ReceiptField.returnByDate.rawValue)
         else { return false }
-        r.returnByDate = ReturnWindow.returnBy(purchase: purchase, windowDays: days, calendar: .current)
-        if r.returnStatus == .none { r.returnStatus = .open }
-        return true
+        let returnBy = ReturnWindow.returnBy(purchase: purchase, windowDays: days, calendar: .current)
+        var changed = false
+        if r.returnByDate != returnBy {
+            r.returnByDate = returnBy
+            changed = true
+        }
+        if r.returnStatus == .none {
+            r.returnStatus = .open
+            changed = true
+        }
+        return changed
     }
 
     /// Saves, or discards the unsaved changes and rethrows, so a failed write never
-    /// lingers in the context to be saved by a later call.
+    /// lingers in the context to be saved by a later call. A successful save is announced
+    /// on `changes`; every write must go through here.
     private func save() throws {
+        // Read before saving, which empties these lists.
+        let deleted = Self.receiptIDs(in: modelContext.deletedModelsArray)
+        let changed = Self.receiptIDs(in: modelContext.insertedModelsArray)
+            .union(Self.receiptIDs(in: modelContext.changedModelsArray))
+            .subtracting(deleted)
         do {
             try modelContext.save()
         } catch {
             modelContext.rollback()
             throw error
         }
+        if !changed.isEmpty { changesContinuation.yield(.changed(changed)) }
+        if !deleted.isEmpty { changesContinuation.yield(.deleted(deleted)) }
+    }
+
+    private static func receiptIDs(in models: [any PersistentModel]) -> Set<UUID> {
+        Set(models.compactMap { ($0 as? Receipt)?.id })
     }
 }

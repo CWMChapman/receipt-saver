@@ -1,8 +1,11 @@
 import CoreGraphics
 import Foundation
 import ImageIO
+import PhotosUI
 import SwiftUI
 import UniformTypeIdentifiers
+import ReceiptGlance
+import ReceiptProcessing
 
 // MARK: - Page loading (off the main actor)
 
@@ -20,9 +23,7 @@ nonisolated let importableContentTypes: [UTType] = [.image, .pdf]
 nonisolated enum ImportLimits {
     /// Pages beyond this are skipped (the user is told).
     static let maxPages = 50
-    /// The longest side of a page image, in pixels. Ordinary receipts at 2× stay well under it.
-    static let maxPixelDimension: CGFloat = 4000
-    /// PDF pages render at this multiple of their size, unless that exceeds `maxPixelDimension`.
+    /// PDF pages render at this multiple of their size, unless `PageScale` allows less.
     static let pdfScale: CGFloat = 2
 }
 
@@ -86,21 +87,19 @@ private nonisolated func pages(from document: CGPDFDocument) throws -> ImportedP
     var images: [CGImage] = []
     for number in 1...kept {
         guard let page = document.page(at: number) else { throw ImportError.unreadable }
-        images.append(try render(page))
+        images.append(try render(page, pageCount: kept))
     }
     return ImportedPages(pages: images, skippedPages: count - kept)
 }
 
 /// Renders one PDF page's crop box (what viewers show; it defaults to the media box),
-/// honouring the page's rotation, on white, at 2× or smaller to stay within
-/// `ImportLimits.maxPixelDimension`.
-private nonisolated func render(_ page: CGPDFPage) throws -> CGImage {
+/// honouring the page's rotation, on white, at 2× or smaller (`PageScale`).
+private nonisolated func render(_ page: CGPDFPage, pageCount: Int) throws -> CGImage {
     let box = page.getBoxRect(.cropBox).standardized
     let quarterTurns = ((page.rotationAngle / 90) % 4 + 4) % 4
     let size = quarterTurns % 2 == 0 ? box.size : CGSize(width: box.height, height: box.width)
-    let longest = max(size.width, size.height)
-    guard longest > 0 else { throw ImportError.unreadable }
-    let scale = min(ImportLimits.pdfScale, ImportLimits.maxPixelDimension / longest)
+    guard size.width > 0, size.height > 0 else { throw ImportError.unreadable }
+    let scale = PageScale.scale(for: size, preferred: ImportLimits.pdfScale, pageCount: pageCount)
     let width = max(1, Int((size.width * scale).rounded()))
     let height = max(1, Int((size.height * scale).rounded()))
     guard let colorSpace = CGColorSpace(name: CGColorSpace.sRGB),
@@ -125,17 +124,20 @@ private nonisolated func render(_ page: CGPDFPage) throws -> CGImage {
 }
 
 /// The first frame of an image, with its EXIF orientation applied, at full size or
-/// scaled down to `ImportLimits.maxPixelDimension`.
+/// scaled down if it is very large (`PageScale`).
 private nonisolated func pages(from source: CGImageSource) throws -> ImportedPages {
     guard CGImageSourceGetCount(source) > 0,
           let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
           let pixelWidth = properties[kCGImagePropertyPixelWidth] as? Int,
-          let pixelHeight = properties[kCGImagePropertyPixelHeight] as? Int
+          let pixelHeight = properties[kCGImagePropertyPixelHeight] as? Int,
+          pixelWidth > 0, pixelHeight > 0
     else { throw ImportError.unreadable }
+    let scale = PageScale.scale(
+        for: CGSize(width: pixelWidth, height: pixelHeight), preferred: 1, pageCount: 1)
     let options: [CFString: Any] = [
         kCGImageSourceCreateThumbnailFromImageAlways: true,
         kCGImageSourceCreateThumbnailWithTransform: true,
-        kCGImageSourceThumbnailMaxPixelSize: min(max(pixelWidth, pixelHeight), Int(ImportLimits.maxPixelDimension)),
+        kCGImageSourceThumbnailMaxPixelSize: max(1, Int(CGFloat(max(pixelWidth, pixelHeight)) * scale)),
         kCGImageSourceShouldCacheImmediately: true,
     ]
     guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else {
@@ -195,11 +197,46 @@ extension WindowState {
         Self.report(failures: failures, truncated: truncated, in: app)
     }
 
+    /// Imports each photo as one receipt, cropped to the receipt where its edges are clear,
+    /// and selects the last one in this window unless something else was opened meanwhile. Photos that can't be loaded are skipped and
+    /// counted in `lastError`.
+    func ingest(photos items: [PhotosPickerItem], in app: AppModel) async {
+        photoImports += 1
+        defer { photoImports -= 1 }
+        let previousSelection = selection
+        var failures = 0
+        var last: UUID?
+        for item in items {
+            // Unlike a file's, a photo's type is known to be an image.
+            guard let data = try? await item.loadTransferable(type: Data.self) else {
+                failures += 1
+                continue
+            }
+            let page = await Task.detached(priority: .userInitiated) { () -> CGImage? in
+                guard let photo = try? pages(fromData: data, contentType: .image).first else { return nil }
+                return await ReceiptCropper().crop(photo)
+            }.value
+            guard let page else {
+                failures += 1
+                continue
+            }
+            if let id = await app.ingest(pages: [page]) { last = id } else { failures += 1 }
+        }
+        // Only now: on iPhone this leaves the list, where the progress is shown. Not if another
+        // receipt was opened meanwhile, or a sheet: it would close, and lose what was typed in it.
+        if let last, selection == previousSelection, openSheets == openPhotosPickers, !hasUnsavedEdits {
+            selection = last
+        }
+        if failures > 0 {
+            app.lastError = String(inflecting: AttributedString(localized: "^[\(failures) photo](inflect: true) couldn't be imported."))
+        }
+    }
+
     /// One message for unreadable files and for files cut at `ImportLimits.maxPages`.
     private static func report(failures: Int, truncated: Bool, in app: AppModel) {
         var messages: [String] = []
         if failures > 0 {
-            messages.append(String(localized: "^[\(failures) file](inflect: true) couldn't be imported."))
+            messages.append(String(inflecting: AttributedString(localized: "^[\(failures) file](inflect: true) couldn't be imported.")))
         }
         if truncated {
             messages.append(String(localized: "Only the first \(ImportLimits.maxPages) pages were imported."))
@@ -227,11 +264,61 @@ extension WindowState {
     }
 }
 
+// MARK: - Shared from other apps
+
+extension AppModel {
+    /// Imports what the share extension left, one receipt per file, photos cropped to the
+    /// receipt. The receipts just appear in the list. A file that can't be read, or that was
+    /// being read when the app last ended, is set aside and offered in Settings. If saving
+    /// failed, it stays for the next time.
+    func importSharedFiles() async {
+        guard let inbox = GlanceStorage.inbox, !isImportingSharedFiles else { return }
+        isImportingSharedFiles = true
+        defer { isImportingSharedFiles = false }
+        inbox.removeAbandonedCopies()
+        var setAside = inbox.setAsideInterrupted()
+        var truncated = false
+        var tried: Set<String> = []
+        // Looks again after each file, for what was shared meanwhile.
+        while let next = inbox.files().first(where: { !tried.contains($0.lastPathComponent) }) {
+            tried.insert(next.lastPathComponent)
+            guard let file = try? inbox.begin(next) else { continue }
+            let loaded = await Task.detached(priority: .userInitiated) { () -> ImportedPages? in
+                guard var loaded = try? loadPages(fromImportedURL: file) else { return nil }
+                if importableType(of: file)?.conforms(to: .image) == true, let photo = loaded.pages.first {
+                    loaded.pages = [await ReceiptCropper().crop(photo)]
+                }
+                return loaded
+            }.value
+            if let loaded, !loaded.pages.isEmpty {
+                if await ingest(pages: loaded.pages) != nil {
+                    truncated = truncated || loaded.skippedPages > 0
+                    try? inbox.remove(file)
+                } else {
+                    try? inbox.putBack(file)
+                }
+            } else {
+                setAside += 1
+                try? inbox.setAside(file)
+            }
+        }
+        var messages: [String] = []
+        if setAside > 0 {
+            messages.append(String(inflecting: AttributedString(
+                localized: "^[\(setAside) shared file](inflect: true) couldn't be added. You can find what was kept in Settings.")))
+        }
+        if truncated {
+            messages.append(String(localized: "Only the first \(ImportLimits.maxPages) pages were imported."))
+        }
+        if !messages.isEmpty { lastError = messages.joined(separator: " ") }
+    }
+}
+
 // MARK: - View modifiers
 
 extension View {
     /// Attaches this window's capture UI: the document scanner (iPhone and iPad), the file
-    /// importer, and on the Mac, Import from iPhone (Continuity Camera).
+    /// importer, the photo picker, and on the Mac, Import from iPhone (Continuity Camera).
     func receiptCapture(window: WindowState, app: AppModel) -> some View {
         modifier(ReceiptCaptureModifier(window: window, app: app))
     }
@@ -245,9 +332,34 @@ extension View {
 private struct ReceiptCaptureModifier: ViewModifier {
     @Bindable var window: WindowState
     let app: AppModel
+    @State private var chosenPhotos: [PhotosPickerItem] = []
 
     func body(content: Content) -> some View {
         content
+            .photosPicker(isPresented: $window.isPhotosPickerPresented, selection: $chosenPhotos, matching: .images)
+            .onChange(of: chosenPhotos) { _, photos in
+                guard !photos.isEmpty else { return }
+                // So that choosing the same photos again counts as a change.
+                chosenPhotos = []
+                Task { await window.ingest(photos: photos, in: app) }
+            }
+            // The picker isn't our view, so it can't be marked `closesForRequests()`, and nothing
+            // tells when it has finished closing. Until then the scanner or importer wouldn't open.
+            .onChange(of: window.isPhotosPickerPresented) { _, isPresented in
+                if isPresented {
+                    window.openPhotosPickers += 1
+                    window.openSheets += 1
+                } else {
+                    Task {
+                        try? await Task.sleep(for: .seconds(1))
+                        window.openPhotosPickers -= 1
+                        window.openSheets -= 1
+                    }
+                }
+            }
+            .onChange(of: window.sheetsShouldClose) { _, shouldClose in
+                if shouldClose { window.isPhotosPickerPresented = false }
+            }
             #if os(iOS)
             .fullScreenCover(isPresented: $window.isScannerPresented) {
                 DocumentScannerView { pages in

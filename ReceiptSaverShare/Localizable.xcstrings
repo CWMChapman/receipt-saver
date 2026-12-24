@@ -1,0 +1,30 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "^[%lld item](inflect: true) couldn't be saved." : {
+
+    },
+    "^[%lld receipt](inflect: true) will be added when you open Receipt Saver." : {
+
+    },
+    "Couldn't Save" : {
+
+    },
+    "Done" : {
+
+    },
+    "Receipt Saver" : {
+
+    },
+    "Receipt Saver can save images and PDFs." : {
+
+    },
+    "Saved" : {
+
+    },
+    "Saving…" : {
+
+    }
+  },
+  "version" : "1.0"
+}

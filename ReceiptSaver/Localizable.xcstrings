@@ -1,12 +1,25 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "%@" : {
+
+    },
     "%@ · %@" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "new",
             "value" : "%1$@ · %2$@"
+          }
+        }
+      }
+    },
+    "%@ Receipts %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "%1$@ Receipts %2$@"
           }
         }
       }
@@ -31,6 +44,21 @@
       }
     },
     "^[%lld file](inflect: true) couldn't be imported." : {
+
+    },
+    "^[%lld Item](inflect: true)" : {
+
+    },
+    "^[%lld photo](inflect: true) couldn't be imported." : {
+
+    },
+    "^[%lld receipt](inflect: true) exported." : {
+
+    },
+    "^[%lld shared file](inflect: true) couldn't be added. You can find what was kept in Settings." : {
+
+    },
+    "^[%lld year](inflect: true) from purchase" : {
 
     },
     "A date you set here isn't changed by the store's return window. Turn it off to stop tracking a return." : {
@@ -73,6 +101,9 @@
     "All" : {
 
     },
+    "All Receipts" : {
+
+    },
     "Applies to every receipt from %@ whose return-by date you haven't set yourself." : {
 
     },
@@ -98,10 +129,16 @@
     "Cancel" : {
 
     },
+    "Change Warranty…" : {
+
+    },
     "Check details" : {
 
     },
     "Choose a receipt to see its details." : {
+
+    },
+    "Choose from Photos" : {
 
     },
     "Close Barcode" : {
@@ -140,6 +177,9 @@
     "Delete the tag “%@”?" : {
 
     },
+    "Delete this file?" : {
+
+    },
     "Delete this receipt?" : {
 
     },
@@ -173,6 +213,9 @@
     "Export saves every receipt, its images and a spreadsheet in a new folder inside the folder you choose, such as one in iCloud Drive. Import reads such a folder back; a receipt you already have is replaced only by a newer copy." : {
 
     },
+    "Export This Year…" : {
+
+    },
     "Exported to “%@”." : {
 
     },
@@ -180,6 +223,12 @@
 
     },
     "Family" : {
+
+    },
+    "Find Receipt" : {
+
+    },
+    "Finds a receipt by store, item, tag or amount and opens it in Receipt Saver." : {
 
     },
     "Image Unavailable" : {
@@ -197,7 +246,13 @@
     "Import Receipts…" : {
 
     },
+    "Importing photos…" : {
+
+    },
     "Importing…" : {
+
+    },
+    "It may be the only copy." : {
 
     },
     "It may have been deleted." : {
@@ -213,6 +268,15 @@
 
     },
     "Last day to return" : {
+
+    },
+    "Left out because they have no purchase date: %lld" : {
+
+    },
+    "Listed without a PDF because an image is missing: %lld" : {
+
+    },
+    "Listed without a total: %lld" : {
 
     },
     "Loading barcode" : {
@@ -317,10 +381,19 @@
     "OK" : {
 
     },
+    "One Year, for Taxes or an HSA" : {
+
+    },
     "Only on the day" : {
 
     },
     "Only the first %lld pages were imported." : {
+
+    },
+    "Open Receipt" : {
+
+    },
+    "Opens a receipt in Receipt Saver." : {
 
     },
     "Opens in Maps" : {
@@ -330,6 +403,9 @@
 
     },
     "Opens the receipt full screen" : {
+
+    },
+    "Other Date…" : {
 
     },
     "Page %lld of %lld" : {
@@ -360,6 +436,12 @@
     "Read Receipt Again" : {
 
     },
+    "Reading receipt…" : {
+
+    },
+    "Reading…" : {
+
+    },
     "Reads the store, date, total, barcodes and address from the photos again. Details you edited are kept." : {
 
     },
@@ -388,6 +470,9 @@
     "Receipt Saver couldn't open its storage. Receipts you add now won't be kept after you quit." : {
 
     },
+    "Receipts %@" : {
+
+    },
     "Remind Me" : {
 
     },
@@ -401,6 +486,9 @@
 
     },
     "Remove tag %@" : {
+
+    },
+    "Remove Warranty" : {
 
     },
     "Rename" : {
@@ -442,10 +530,16 @@
     "Returned" : {
 
     },
+    "Returned, so not in the totals: %lld" : {
+
+    },
     "Review" : {
 
     },
     "Save" : {
+
+    },
+    "Saves a PDF of each receipt and a spreadsheet with totals. It isn't a backup: use Export All Receipts for that." : {
 
     },
     "Scan or import a receipt to get started." : {
@@ -464,6 +558,9 @@
         }
       }
     },
+    "Search" : {
+
+    },
     "Search store, item, amount" : {
 
     },
@@ -473,6 +570,9 @@
     "Set Return Window…" : {
 
     },
+    "Set Warranty…" : {
+
+    },
     "Sets how many days this store allows for returns" : {
 
     },
@@ -480,6 +580,12 @@
 
     },
     "Share PDF" : {
+
+    },
+    "Shared %@" : {
+
+    },
+    "Shared Files That Couldn't Be Added" : {
 
     },
     "Show Barcode" : {
@@ -515,6 +621,9 @@
     "Store Name" : {
 
     },
+    "Tag" : {
+
+    },
     "Tag %@" : {
 
     },
@@ -524,10 +633,16 @@
     "Tags" : {
 
     },
+    "Tap a file to save or open it somewhere else. A PDF with a password can't be added." : {
+
+    },
     "That export was made by a newer version of Receipt Saver. Update the app, then try again." : {
 
     },
     "That folder isn't a Receipt Saver export. Choose the folder named “ReceiptSaver Export” followed by a date." : {
+
+    },
+    "That tag no longer exists. Choose another." : {
 
     },
     "The barcode choice couldn't be saved." : {
@@ -581,6 +696,9 @@
     "The store, date and total were read automatically and may be wrong." : {
 
     },
+    "The store, date and total will appear here." : {
+
+    },
     "The tag couldn't be deleted." : {
 
     },
@@ -591,6 +709,9 @@
 
     },
     "The tags couldn't be saved." : {
+
+    },
+    "The warranty couldn't be saved." : {
 
     },
     "This barcode is shown first" : {
@@ -614,6 +735,9 @@
     "Total in %@" : {
 
     },
+    "Try Again" : {
+
+    },
     "Undo" : {
 
     },
@@ -621,6 +745,27 @@
 
     },
     "Use This One" : {
+
+    },
+    "Warranty" : {
+
+    },
+    "Warranty ended %@" : {
+
+    },
+    "Warranty Until" : {
+
+    },
+    "Warranty until %@" : {
+
+    },
+    "Which receipt?" : {
+
+    },
+    "Year" : {
+
+    },
+    "You get a reminder a month before the warranty ends" : {
 
     },
     "Your changes couldn't be saved." : {

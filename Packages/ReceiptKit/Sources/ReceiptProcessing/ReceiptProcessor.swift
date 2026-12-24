@@ -77,9 +77,12 @@ public actor ReceiptProcessor {
         if Task.isCancelled { return }
 
         if let address = values.merchantAddress, !address.isEmpty,
-           let coordinate = try? await geocoder.coordinate(for: address) {
-            values.latitude = coordinate.latitude
-            values.longitude = coordinate.longitude
+           let place = try? await geocoder.place(for: address) {
+            values.latitude = place.coordinate.latitude
+            values.longitude = place.coordinate.longitude
+            if let found = place.address {
+                values.merchantAddress = TownCorrection.apply(to: address, found: found)
+            }
         }
         if Task.isCancelled { return }
 

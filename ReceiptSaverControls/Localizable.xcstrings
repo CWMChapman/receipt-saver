@@ -1,0 +1,55 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "%@: %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "%1$@: %2$@"
+          }
+        }
+      }
+    },
+    "^[%lld day](inflect: true)" : {
+
+    },
+    "^[%lld day](inflect: true) left" : {
+
+    },
+    "+%lld more" : {
+
+    },
+    "Last day" : {
+
+    },
+    "Next return: %@" : {
+
+    },
+    "No returns coming up" : {
+
+    },
+    "Open Receipt Saver to get started" : {
+
+    },
+    "Opens Receipt Saver and starts scanning a receipt." : {
+
+    },
+    "Receipt" : {
+
+    },
+    "Return Soon" : {
+
+    },
+    "Scan Receipt" : {
+
+    },
+    "Shows which purchases to return next, and by when." : {
+
+    },
+    "Today" : {
+
+    }
+  },
+  "version" : "1.0"
+}
