@@ -4,7 +4,7 @@ import Foundation
 import OSLog
 import ReceiptCore
 
-/// Keeps the system's search index in step with the receipts. Follows `ReceiptStore.changes`,
+/// Keeps the system's search index in step with the receipts. Is told of every change (`receive`),
 /// and now and then re-indexes everything, which repairs whatever was missed (a crash, a
 /// cleared index). Failures are logged and left for the next full pass; the user never sees one.
 ///
@@ -27,7 +27,6 @@ final class SpotlightIndexer {
     private var needsReset: Bool
 
     private var lastJob: Task<Void, Never>?
-    private var listener: Task<Void, Never>?
     private var pendingChanges: Set<UUID> = []
     private var pendingFlush: Task<Void, Never>?
 
@@ -44,16 +43,6 @@ final class SpotlightIndexer {
             needsReset = false
         } else {
             needsReset = true
-        }
-    }
-
-    /// Starts following the store's changes, those since launch included. Later calls do nothing.
-    func start() {
-        guard listener == nil else { return }
-        listener = Task { [weak self, changes = store.changes] in
-            for await change in changes {
-                self?.receive(change)
-            }
         }
     }
 
@@ -78,7 +67,8 @@ final class SpotlightIndexer {
 
     // MARK: - Changes
 
-    private func receive(_ change: ReceiptChange) {
+    /// Call with each of `ReceiptStore.changes`, in order.
+    func receive(_ change: ReceiptChange) {
         switch change {
         case .changed(let ids):
             pendingChanges.formUnion(ids)

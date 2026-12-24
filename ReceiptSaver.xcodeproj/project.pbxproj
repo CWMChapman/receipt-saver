@@ -12,6 +12,8 @@
 		C4A9B1D7D356DAFCF599EAD8 /* ReceiptArchive in Frameworks */ = {isa = PBXBuildFile; productRef = 7EDC0C2F6E038D8E915F2909 /* ReceiptArchive */; };
 		E474DFDB43DE6F68B75613F7 /* ReceiptProcessing in Frameworks */ = {isa = PBXBuildFile; productRef = 0888096376B5423B7AA01EC7 /* ReceiptProcessing */; };
 		E64D3D85B222A6BB41AA21D8 /* ReceiptCore in Frameworks */ = {isa = PBXBuildFile; productRef = 7FB5B0832203A72B7100CB44 /* ReceiptCore */; };
+		A1C0DE5CA200000000000021 /* ReceiptGlance in Frameworks */ = {isa = PBXBuildFile; productRef = A1C0DE5CA200000000000020 /* ReceiptGlance */; };
+		A1C0DE5CA200000000000023 /* ReceiptGlance in Frameworks */ = {isa = PBXBuildFile; productRef = A1C0DE5CA200000000000022 /* ReceiptGlance */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -79,6 +81,7 @@
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				A1C0DE5CA200000000000021 /* ReceiptGlance in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -90,6 +93,7 @@
 				E474DFDB43DE6F68B75613F7 /* ReceiptProcessing in Frameworks */,
 				4B56C4686A0BC248429A78A7 /* ReceiptReminders in Frameworks */,
 				C4A9B1D7D356DAFCF599EAD8 /* ReceiptArchive in Frameworks */,
+				A1C0DE5CA200000000000023 /* ReceiptGlance in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -142,6 +146,7 @@
 				0888096376B5423B7AA01EC7 /* ReceiptProcessing */,
 				60DFFD997CE17BD7FCDCD7C1 /* ReceiptReminders */,
 				7EDC0C2F6E038D8E915F2909 /* ReceiptArchive */,
+				A1C0DE5CA200000000000022 /* ReceiptGlance */,
 			);
 			productName = ReceiptSaver;
 			productReference = 4262EFA9AB867563B38E2E77 /* ReceiptSaver.app */;
@@ -164,6 +169,9 @@
 				A1C0DE5CA200000000000004 /* Shared */,
 			);
 			name = ReceiptSaverControls;
+			packageProductDependencies = (
+				A1C0DE5CA200000000000020 /* ReceiptGlance */,
+			);
 			productName = ReceiptSaverControls;
 			productReference = A1C0DE5CA200000000000002 /* ReceiptSaverControls.appex */;
 			productType = "com.apple.product-type.app-extension";
@@ -255,8 +263,8 @@
 		A1C0DE5CA20000000000000E /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = ReceiptSaverControls/ReceiptSaverControls.entitlements;
 				CODE_SIGN_IDENTITY = "Apple Development";
-				"CODE_SIGN_IDENTITY[sdk=macosx*]" = "-";
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
 				DEVELOPMENT_TEAM = 457E2W8PZF;
@@ -294,8 +302,8 @@
 		A1C0DE5CA20000000000000F /* Release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = ReceiptSaverControls/ReceiptSaverControls.entitlements;
 				CODE_SIGN_IDENTITY = "Apple Development";
-				"CODE_SIGN_IDENTITY[sdk=macosx*]" = "-";
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
 				DEVELOPMENT_TEAM = 457E2W8PZF;
@@ -335,8 +343,8 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_ENTITLEMENTS = ReceiptSaver/ReceiptSaver.entitlements;
 				CODE_SIGN_IDENTITY = "Apple Development";
-				"CODE_SIGN_IDENTITY[sdk=macosx*]" = "-";
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
 				DEVELOPMENT_TEAM = 457E2W8PZF;
@@ -501,8 +509,8 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_ENTITLEMENTS = ReceiptSaver/ReceiptSaver.entitlements;
 				CODE_SIGN_IDENTITY = "Apple Development";
-				"CODE_SIGN_IDENTITY[sdk=macosx*]" = "-";
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
 				DEVELOPMENT_TEAM = 457E2W8PZF;
@@ -599,6 +607,14 @@
 		7FB5B0832203A72B7100CB44 /* ReceiptCore */ = {
 			isa = XCSwiftPackageProductDependency;
 			productName = ReceiptCore;
+		};
+		A1C0DE5CA200000000000020 /* ReceiptGlance */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = ReceiptGlance;
+		};
+		A1C0DE5CA200000000000022 /* ReceiptGlance */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = ReceiptGlance;
 		};
 /* End XCSwiftPackageProductDependency section */
 	};

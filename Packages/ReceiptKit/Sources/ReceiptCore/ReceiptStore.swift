@@ -1,5 +1,6 @@
 import CoreGraphics
 import Foundation
+import ReceiptGlance
 import SwiftData
 
 public enum ReceiptStoreError: Error, Equatable, Sendable {
@@ -330,6 +331,23 @@ public actor ReceiptStore: ModelActor {
         return try modelContext.fetch(descriptor).map {
             ReturnState(id: $0.id, returnByDate: $0.returnByDate, returnStatus: $0.returnStatus)
         }
+    }
+
+    /// How many returns the widget's file holds at most; more than any size of it can show.
+    static let snapshotLimit = 50
+
+    /// What the widget shows: open returns whose last day hasn't passed, soonest first.
+    public func returnsSnapshot(now: Date, calendar: Calendar) async throws -> ReturnsSnapshot {
+        var descriptor = FetchDescriptor<Receipt>()
+        descriptor.propertiesToFetch = [\.id, \.merchantName, \.returnByDate, \.returnStatusRaw]
+        let today = calendar.startOfDay(for: now)
+        let returns = try modelContext.fetch(descriptor).compactMap { receipt -> UpcomingReturn? in
+            guard ReturnWindow.isReturnSoon(receipt, startOfToday: today), let by = receipt.returnByDate
+            else { return nil }
+            let name = receipt.merchantName.flatMap { $0.isEmpty ? nil : $0 }
+            return UpcomingReturn(id: receipt.id, store: name, returnBy: by)
+        }
+        return ReturnsSnapshot(returns: Array(ReturnsSnapshot(returns: returns).returns.prefix(Self.snapshotLimit)))
     }
 
     /// The receipts whose store name normalizes (`MerchantNameNormalizer`) to `key`, in any

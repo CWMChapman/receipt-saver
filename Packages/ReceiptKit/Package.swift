@@ -6,14 +6,17 @@ let package = Package(
     defaultLocalization: "en",
     platforms: [.iOS("27.0"), .macOS("27.0")],
     products: [
+        .library(name: "ReceiptGlance", targets: ["ReceiptGlance"]),
         .library(name: "ReceiptCore", targets: ["ReceiptCore"]),
         .library(name: "ReceiptProcessing", targets: ["ReceiptProcessing"]),
         .library(name: "ReceiptReminders", targets: ["ReceiptReminders"]),
         .library(name: "ReceiptArchive", targets: ["ReceiptArchive"]),
     ],
     targets: [
-        .target(name: "ReceiptCore"),
-        .testTarget(name: "ReceiptCoreTests", dependencies: ["ReceiptCore"]),
+        .target(name: "ReceiptGlance"),
+        .testTarget(name: "ReceiptGlanceTests", dependencies: ["ReceiptGlance"]),
+        .target(name: "ReceiptCore", dependencies: ["ReceiptGlance"]),
+        .testTarget(name: "ReceiptCoreTests", dependencies: ["ReceiptCore", "ReceiptGlance"]),
         .target(name: "ReceiptProcessing", dependencies: ["ReceiptCore"]),
         .testTarget(
             name: "ReceiptProcessingTests",

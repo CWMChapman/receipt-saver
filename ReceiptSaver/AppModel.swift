@@ -34,6 +34,9 @@ final class AppModel {
     let mapSnapshots: MapSnapshotCache
     /// Nil when nothing should reach the system's search: previews and temporary storage.
     @ObservationIgnored private let spotlight: SpotlightIndexer?
+    /// Nil in the same cases.
+    @ObservationIgnored private let widgets: WidgetUpdater?
+    @ObservationIgnored private var changeListener: Task<Void, Never>?
     /// When the last full Spotlight pass was started; nil until the first since launch.
     @ObservationIgnored private var lastSpotlightPass: Date?
     @ObservationIgnored private var dayChanges: Task<Void, Never>?
@@ -78,7 +81,7 @@ final class AppModel {
 
     init(
         modelContainer: ModelContainer, imageStore: ImageStore, launchError: String? = nil,
-        indexesSpotlight: Bool = false
+        sharesWithSystem: Bool = false
     ) {
         self.modelContainer = modelContainer
         self.imageStore = imageStore
@@ -93,11 +96,12 @@ final class AppModel {
         self.tags = TagLibrary(defaults: .standard)
         self.mapSnapshots = MapSnapshotCache(directory: URL.cachesDirectory
             .appendingPathComponent("MapSnapshots", isDirectory: true))
-        self.spotlight = indexesSpotlight
+        self.spotlight = sharesWithSystem
             ? SpotlightIndexer(
                 store: store,
                 stateURL: URL.applicationSupportDirectory.appendingPathComponent("SpotlightIndexedIDs.json"))
             : nil
+        self.widgets = sharesWithSystem ? WidgetUpdater(store: store) : nil
         self.lastError = launchError
     }
 
@@ -107,7 +111,7 @@ final class AppModel {
         do {
             let container = try makeModelContainer(inMemory: false)
             let images = try ImageStore.appDefault()
-            return AppModel(modelContainer: container, imageStore: images, indexesSpotlight: true)
+            return AppModel(modelContainer: container, imageStore: images, sharesWithSystem: true)
         } catch {
             logger.error("Persistent storage unavailable: \(error, privacy: .private)")
             let images = ImageStore(root: FileManager.default.temporaryDirectory
@@ -198,7 +202,9 @@ final class AppModel {
     /// processing, and the first time also reconciles all reminders a little later, off
     /// the launch path (without asking for notification permission). Also keeps Spotlight going.
     func appBecameActive() {
+        followChanges()
         updateSpotlight()
+        widgets?.update()
         Task {
             await processUnfinishedReceipts()
             guard !didScheduleLaunchReconcile else { return }
@@ -207,12 +213,23 @@ final class AppModel {
         }
     }
 
-    /// Follows changes from the first activation on, and re-indexes everything shortly after
+    /// Passes the store's changes, those since launch included, to Spotlight and the widget.
+    /// Both go through here because the stream allows only one reader. Later calls do nothing.
+    private func followChanges() {
+        guard changeListener == nil, spotlight != nil || widgets != nil else { return }
+        changeListener = Task { [weak self, changes = store.changes] in
+            for await change in changes {
+                self?.spotlight?.receive(change)
+                self?.widgets?.update()
+            }
+        }
+    }
+
+    /// Re-indexes everything shortly after
     /// launch and whenever a new day starts (a "Return by" line whose date has
     /// passed goes away).
     private func updateSpotlight() {
         guard let spotlight else { return }
-        spotlight.start()
         if dayChanges == nil {
             // A Mac window stays active for days, so no activation marks the new day.
             dayChanges = Task { [weak self] in

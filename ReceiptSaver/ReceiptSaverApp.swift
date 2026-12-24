@@ -1,5 +1,6 @@
 import SwiftUI
 import SwiftData
+import ReceiptGlance
 
 @main
 struct ReceiptSaverApp: App {
@@ -22,6 +23,10 @@ struct ReceiptSaverApp: App {
         WindowGroup(id: Self.mainWindowID) {
             RootSplitView()
                 .environment(appModel)
+                // A return tapped in the widget.
+                .onOpenURL { url in
+                    if let id = ReceiptLink.receiptID(from: url) { appModel.requestedSelection = id }
+                }
         }
         .modelContainer(appModel.modelContainer)
         // At launch and on every return to the foreground: re-run unfinished processing,
