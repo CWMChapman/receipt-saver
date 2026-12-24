@@ -1,6 +1,6 @@
 import Foundation
 
-/// Where the app and its widget share data.
+/// Where the app and its extensions share data.
 public enum GlanceStorage {
     public static let appGroup = "group.dev.cwmchapman.ReceiptSaver"
 
@@ -11,6 +11,12 @@ public enum GlanceStorage {
     public static var snapshotURL: URL? {
         FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroup)?
             .appendingPathComponent("UpcomingReturns.json")
+    }
+
+    /// Nil in the same case.
+    public static var inbox: SharedInbox? {
+        FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroup)
+            .map { SharedInbox(folder: $0.appendingPathComponent("Inbox", isDirectory: true)) }
     }
 }
 

@@ -4,6 +4,7 @@ import ImageIO
 import PhotosUI
 import SwiftUI
 import UniformTypeIdentifiers
+import ReceiptGlance
 import ReceiptProcessing
 
 // MARK: - Page loading (off the main actor)
@@ -233,7 +234,7 @@ extension WindowState {
     }
 
     /// One message for unreadable files and for files cut at `ImportLimits.maxPages`.
-    private static func report(failures: Int, truncated: Bool, in app: AppModel) {
+    static func report(failures: Int, truncated: Bool, in app: AppModel) {
         var messages: [String] = []
         if failures > 0 {
             messages.append(String(localized: "^[\(failures) file](inflect: true) couldn't be imported."))
@@ -261,6 +262,38 @@ extension WindowState {
                 }
             }
         }
+    }
+}
+
+// MARK: - Shared from other apps
+
+extension AppModel {
+    /// Imports what the share extension left, one receipt per file, photos cropped to the
+    /// receipt. The receipts just appear in the list. A file goes away once its receipt is
+    /// saved or if it can't be read; if saving failed it stays for the next time.
+    func importSharedFiles() async {
+        guard let inbox = GlanceStorage.inbox, !isImportingSharedFiles else { return }
+        isImportingSharedFiles = true
+        defer { isImportingSharedFiles = false }
+        var failures = 0
+        var truncated = false
+        for file in inbox.files() {
+            let loaded = await Task.detached(priority: .userInitiated) { () -> ImportedPages? in
+                guard var loaded = try? loadPages(fromImportedURL: file) else { return nil }
+                if importableType(of: file)?.conforms(to: .image) == true, let photo = loaded.pages.first {
+                    loaded.pages = [await ReceiptCropper().crop(photo)]
+                }
+                return loaded
+            }.value
+            if let loaded, !loaded.pages.isEmpty {
+                guard await ingest(pages: loaded.pages) != nil else { return }
+                truncated = truncated || loaded.skippedPages > 0
+            } else {
+                failures += 1
+            }
+            try? inbox.remove(file)
+        }
+        WindowState.report(failures: failures, truncated: truncated, in: self)
     }
 }
 

@@ -37,6 +37,7 @@ final class AppModel {
     /// Nil in the same cases.
     @ObservationIgnored private let widgets: WidgetUpdater?
     @ObservationIgnored private var changeListener: Task<Void, Never>?
+    @ObservationIgnored var isImportingSharedFiles = false
     /// When the last full Spotlight pass was started; nil until the first since launch.
     @ObservationIgnored private var lastSpotlightPass: Date?
     @ObservationIgnored private var dayChanges: Task<Void, Never>?
@@ -205,6 +206,8 @@ final class AppModel {
         followChanges()
         updateSpotlight()
         widgets?.update(reloading: true)
+        // Not into temporary storage, where they would be lost.
+        if widgets != nil { Task { await importSharedFiles() } }
         Task {
             await processUnfinishedReceipts()
             guard !didScheduleLaunchReconcile else { return }
