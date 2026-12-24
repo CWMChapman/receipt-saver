@@ -150,6 +150,9 @@
     "Couldn't import: %lld. Check that the folder is fully downloaded, then import it again." : {
 
     },
+    "Currency" : {
+
+    },
     "Data" : {
 
     },
@@ -769,6 +772,12 @@
 
     },
     "Your changes couldn't be saved." : {
+
+    },
+    "Zoom In" : {
+
+    },
+    "Zoom Out" : {
 
     }
   },

@@ -14,7 +14,8 @@ struct ReceiptEditView: View {
     @Environment(\.dismiss) private var dismiss
 
     private let receiptID: UUID
-    private let currencyCode: String
+    private let suggestedCurrencies: [String]
+    private let otherCurrencies: [String]
     /// Whether the receipt had coordinates when the sheet opened.
     private let hadLocation: Bool
 
@@ -36,13 +37,18 @@ struct ReceiptEditView: View {
         var hasPurchaseDate: Bool
         var purchaseDate: Date
         var totalText: String
+        var currencyCode: String
         var hasReturnBy: Bool
         var returnBy: Date
     }
 
     init(receipt: Receipt) {
         receiptID = receipt.id
-        currencyCode = receipt.currencyCode
+        let suggested = ReceiptEditLogic.suggestedCurrencies(
+            current: receipt.currencyCode, region: Locale.current.currency?.identifier)
+        suggestedCurrencies = suggested
+        otherCurrencies = Locale.commonISOCurrencyCodes.filter { !suggested.contains($0) }
+            .sorted { Self.currencyName($0).localizedStandardCompare(Self.currencyName($1)) == .orderedAscending }
         hadLocation = receipt.latitude != nil && receipt.longitude != nil
         let fields = Fields(
             merchant: receipt.merchantName ?? "",
@@ -50,6 +56,7 @@ struct ReceiptEditView: View {
             hasPurchaseDate: receipt.purchaseDate != nil,
             purchaseDate: receipt.purchaseDate ?? receipt.createdAt,
             totalText: ReceiptEditLogic.totalText(receipt.total, locale: .current),
+            currencyCode: receipt.currencyCode,
             hasReturnBy: receipt.returnByDate != nil,
             returnBy: receipt.returnByDate
                 ?? Calendar.current.date(byAdding: .day, value: 30, to: receipt.purchaseDate ?? .now)
@@ -78,13 +85,21 @@ struct ReceiptEditView: View {
                         TextField("Total", text: $fields.totalText, prompt: Text(verbatim: "0.00"))
                             .multilineTextAlignment(.trailing)
                             .monospacedDigit()
-                            .accessibilityLabel(Text("Total in \(currencyCode)"))
+                            .accessibilityLabel(Text("Total in \(fields.currencyCode)"))
                             #if os(iOS)
                             .keyboardType(.decimalPad)
                             #endif
                     } label: {
                         Text("Total (\(currencySymbol))")
                     }
+                    Picker("Currency", selection: $fields.currencyCode) {
+                        Section { currencyOptions(suggestedCurrencies) }
+                        Section { currencyOptions(otherCurrencies) }
+                    }
+                    #if os(iOS)
+                    // Too many for a menu on a phone.
+                    .pickerStyle(.navigationLink)
+                    #endif
                 }
                 Section {
                     Toggle("Return By", isOn: $fields.hasReturnBy.animation())
@@ -131,8 +146,17 @@ struct ReceiptEditView: View {
 
     private var currencySymbol: String {
         var components = Locale.Components(locale: .current)
-        components.currency = Locale.Currency(currencyCode)
-        return Locale(components: components).currencySymbol ?? currencyCode
+        components.currency = Locale.Currency(fields.currencyCode)
+        return Locale(components: components).currencySymbol ?? fields.currencyCode
+    }
+
+    private func currencyOptions(_ codes: [String]) -> some View {
+        ForEach(codes, id: \.self) { Text(verbatim: Self.currencyName($0)).tag($0) }
+    }
+
+    /// "Danish Krone (DKK)", in the user's language.
+    private static func currencyName(_ code: String) -> String {
+        Locale.current.localizedString(forCurrencyCode: code).map { "\($0) (\(code))" } ?? code
     }
 
     /// Order per the plan: apply edits → reschedule reminders → mark reviewed → dismiss.
@@ -170,6 +194,8 @@ struct ReceiptEditView: View {
             case .value(let total): edits.total = .some(total)
             }
         }
+
+        if fields.currencyCode != original.currencyCode { edits.currencyCode = .some(fields.currencyCode) }
 
         edits.merchantName = ReceiptEditLogic.textEdit(fields.merchant, original: original.merchant)
 
