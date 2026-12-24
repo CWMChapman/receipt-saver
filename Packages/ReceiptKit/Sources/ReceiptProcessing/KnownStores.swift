@@ -48,10 +48,17 @@ enum KnownStores {
         return nil
     }
 
-    /// "Velkommen til", "Kvittering", or what is left of a logo.
-    private static func saysNothing(_ line: String) -> Bool {
-        line.range(of: #"^\W*(?:velkommen(?: til| hos)?|welcome(?: to)?|kvittering|salgsbon|receipt)\W*$"#,
+    /// "Velkommen til", "Kvittering", "Customer copy", "Tak for besøget".
+    static func isGreeting(_ line: String) -> Bool {
+        line.range(of: #"^\W*(?:velkommen(?: til| hos)?|welcome(?: to)?|(?:kunde|salgs)?kvittering|(?:salgs)?bon|(?:kunde)?kopi"#
+                    + #"|faktura|din butik|(?:sales |customer )?receipt|(?:customer |merchant )?copy|invoice"#
+                    + #"|tak for .*|thank you.*|thanks for .*)\W*$"#,
                    options: [.regularExpression, .caseInsensitive]) != nil
+    }
+
+    /// A greeting, or what is left of a logo.
+    private static func saysNothing(_ line: String) -> Bool {
+        isGreeting(line)
             || line.range(of: #"\p{L}{3}"#, options: .regularExpression) == nil
     }
 

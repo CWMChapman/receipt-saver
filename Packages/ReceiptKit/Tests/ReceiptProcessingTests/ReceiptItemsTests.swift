@@ -94,6 +94,19 @@ import Testing
         #expect(items("SHOP\nBANANAS\n1.20 lb @ 0.59 /lb 0.71\nTOTAL 0.71", "0.71") == ["BANANAS 0.71"])
     }
 
+    @Test func ordinaryLinesDoNotHideTheList() {
+        #expect(items("BUTIK\nCOCA COLA 1,5L\n2 x 12,50 25,00\nTOTAL 25,00", "25") == ["COCA COLA 1,5L 25"])
+        for line in ["Antal varer: 3", "2 varer", "----------", "ITEMS 2", "2 items"] {
+            #expect(items("BUTIK\nSMØR\n2 x 12,50 25,00\n\(line)\nTOTAL 25,00", "25") == ["SMØR 25"], "\(line)")
+        }
+        #expect(items("BUTIK\nNETTO POSE 4,00\nSMØR 20,00\nTOTAL 24,00", "24") == ["NETTO POSE 4", "SMØR 20"])
+    }
+
+    @Test(arguments: ["2 @ 1.50 ea 3.00", "2 stk a 1,50 pr. stk 3,00", "0,120 kg x 25,00 kr/kg 3,00", "2 x 1,50 3,00"])
+    func theQuantityLineIsNotTheName(line: String) {
+        #expect(items("BUTIK\nCOLA\n\(line)\nTOTAL 3,00", "3") == ["COLA 3"])
+    }
+
     @Test func aCountBeforeTheNameIsPartOfIt() {
         #expect(items("SHOP\nOpen daily\n2 X SODA 5.00\nTOTAL 5.00", "5") == ["2 X SODA 5"])
     }

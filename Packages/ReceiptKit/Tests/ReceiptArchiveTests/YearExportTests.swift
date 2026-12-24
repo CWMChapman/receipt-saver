@@ -77,6 +77,21 @@ import ReceiptCore
         #expect(plan([returned]).totals.isEmpty)
     }
 
+    @Test func aRefundIsNotSubtractedTwice() {
+        var returned = record("B", "2026-01-02", 500)
+        returned.returnStatus = .returned
+        let refund = record("B", "2026-01-05", -500), other = record("A", "2026-01-01", 100)
+        let both = plan([other, returned, refund])
+        #expect(both.totals.map(\.amount) == [100])
+        #expect(both.returned == 2)
+        #expect(both.csv().contains("2026-01-05,B,-500,DKK,refund,"))
+        // Part of it back, or at another store: only the first belongs to the return.
+        #expect(plan([other, returned, record("B", "2026-01-05", -450)]).totals.map(\.amount) == [100])
+        #expect(plan([other, returned, record("C", "2026-01-05", -30)]).totals.map(\.amount) == [70])
+        // The purchase isn't marked as returned.
+        #expect(plan([other, record("B", "2026-01-02", 500), refund]).totals.map(\.amount) == [100])
+    }
+
     /// The disk takes these for the same name.
     @Test func namesThatOnlyDifferInCaseFoldingDoNotCollide() {
         let names = plan([record("Groß", "2026-01-01", 1), record("GROSS", "2026-01-01", 1)]).entries.map(\.fileName)

@@ -23,7 +23,7 @@ public enum ReceiptItems {
             guard let (label, amount) = split(line) else {
                 // The list would miss something, even if the rest happens to add up.
                 if matches(misreadPrice, line) { return nil }
-                if !matches(detail, line) { nameAbove = line }
+                if !matches(detail, line), !matches(itemCount, line), line.contains(where: \.isLetter) { nameAbove = line }
                 continue
             }
             if matches(payment, label) { return nil }
@@ -49,14 +49,16 @@ public enum ReceiptItems {
     private static let priced = regex(
         #"^(.*?)(?:^|\s)(-?)\s?(?:\#(currency)\s?)?(-?)(\d{1,3}(?:[.,]\d{3})+[.,]\d{2}|\d+[.,]\d{2})(-?)\s?\#(currency)?(?:\s[A-Z])?$"#)
     /// "2O,00", "25, 00": a price with letters or a space in it.
-    private static let misreadPrice = regex(#"(?:^|\s)(?=[OlISB]*\d|[OlISB]+[.,]\s?\d)[\dOlISB]{1,5}[.,]\s?[\dOlISB]{2}-?$"#)
+    private static let misreadPrice = regex(#"(?-i)(?:^|\s)(?=[OISB]*\d|[OISB]+[.,]\s?\d)[\dOISB]{1,5}[.,]\s?[\dOISB]{2}-?$"#)
+    /// "Antal varer: 3", "2 items".
+    private static let itemCount = regex(#"^(?:antal\b.*|\d+\s*(?:varer|vare|items?|stk\.?)|(?:varer|items?)\b\D*\d+)$"#)
     /// "2 stk a", "3 x", "0,456 kg x": what comes before the price of one.
     private static let count = #"\d+(?:[.,]\d+)?\s*(?:stk\.?|kg|g|l|lb|oz)?\s*(?:a|à|x|@)"#
     private static let unitPrice = regex(#"^\#(count)$"#)
     /// Lines about the item named above them: "A 20,00", "2 stk a 5,00", "Varenr. 4911",
     /// "1.20 lb @ 0.59 /lb". Not "2 x SODA".
-    private static let detail = regex(#"^(?:(?:a|à|@)(?:\s+[\d.,]+)?|\#(count)\s*\#(currency)?\s*[\d.,]+\s*(?:/\s*\w+)?|(?:varenr|vare nr|item|sku)\b.*|\d+)$"#)
-    private static let subtotal = regex(#"^(?:\d+\s?%\s*)?(?:sub\s?-?tot(?:al)?|total(?!\s+tax)|i alt|varer i alt|sum|beløb|netto|heraf|moms)\b"#)
+    private static let detail = regex(#"^(?:(?:a|à|@)(?:\s+[\d.,]+)?|\#(count)\s*\#(currency)?\s*[\d.,]+\s*(?:/\s*\w+|ea\.?|each|pr\.?\s*\w+\.?|(?:kr\.?|dkk)\s*/\s*\w+)?|(?:varenr|vare nr|item|sku)\b.*|\d+)$"#)
+    private static let subtotal = regex(#"^(?:\d+\s?%\s*)?(?:sub\s?-?tot(?:al)?|total(?!\s+tax)|i alt|varer i alt|beløb|heraf|moms)\b|^(?:sum|netto)\W*$"#)
     private static let payment = regex(#"^(?:visa|master\s?card|dankort|bankkort|contactless|kontaktløs|betalingskort|kreditkort|kort|kontant|cash|mobilepay|amex|debit|credit)\b"#)
 
     private static func regex(_ pattern: String) -> NSRegularExpression {

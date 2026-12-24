@@ -177,6 +177,9 @@
     "Delete the tag “%@”?" : {
 
     },
+    "Delete this file?" : {
+
+    },
     "Delete this receipt?" : {
 
     },
@@ -247,6 +250,9 @@
 
     },
     "Importing…" : {
+
+    },
+    "It may be the only copy." : {
 
     },
     "It may have been deleted." : {

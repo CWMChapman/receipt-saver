@@ -108,21 +108,30 @@ public struct HeuristicExtractor: FieldExtractor {
         pattern: #"\d+[/.\-]\d+|jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec"#, options: [.caseInsensitive])
 
     /// "24. december 2026", "10. maj 2026" and "Dec 18, 2026", in Danish or English.
-    private static let monthName = #"(jan|feb|mar|apr|maj|may|jun|jul|aug|sep|okt|oct|nov|dec)[a-z]*"#
+    private static let monthName = #"(january|januar|jan|february|februar|feb|march|marts|mar|april|apr|maj|may|june|juni|jun|july|juli|jul"#
+        + #"|august|aug|september|sept|sep|oktober|october|okt|oct|november|nov|december|dec)(?!\p{L})"#
     private static let dayMonthNameYear = try! NSRegularExpression(
-        pattern: #"\b(\d{1,2})\.?\s*"# + monthName + #"\.?,?\s*(\d{4})\b"#, options: [.caseInsensitive])
+        pattern: #"\b(\d{1,2})\.?[ \t]*"# + monthName + #"\.?,?[ \t]*(\d{4})\b"#, options: [.caseInsensitive])
     private static let monthNameDayYear = try! NSRegularExpression(
-        pattern: #"\b"# + monthName + #"\.?\s*(\d{1,2}),?\s+(\d{4})\b"#, options: [.caseInsensitive])
+        pattern: #"\b"# + monthName + #"\.?[ \t]*(\d{1,2}),?[ \t]+(\d{4})\b"#, options: [.caseInsensitive])
 
-    /// Words before a date that isn't the purchase: until when something can be returned or used.
-    private static let deadline = try! NSRegularExpression(
-        pattern: #"\b(?:inden|senest|byttes|ombyttes|bytte(?:dato|frist)|retur(?:dato|frist|neres)|udløb\w*|gyldig\w*|gavekort"#
-            + #"|return(?:s|ed|able)? (?:by|before|until|date)|exchange(?:s|d)? (?:by|before|until)|until|expir\w*|valid|gift card)\b"#,
+    /// Words before a date that isn't the purchase: until when something can be returned or
+    /// used, or when it is picked up or delivered.
+    private static let otherDate = try! NSRegularExpression(
+        pattern: #"\b(?:inden|senest|byttes|ombyttes|bytte(?:dato|frist)|retur(?:dato|frist|neres)|udløb\w*|gyldig\w*(?! uden)"#
+            + #"|afhent\w*|levering\w*|leveres|leveret|pick-?\s?up|deliver\w*|visit|appointment"#
+            + #"|return(?:s|ed|able)? (?:by|before|until|date)|exchange(?:s|d)? (?:by|before|until)|until|expir\w*|valid(?! without))\b"#,
         options: [.caseInsensitive])
-    private static let clock = #"\d{1,2}[:.]\d{2}(?![.\d]*[/.\-]\d)"#
+    /// The words right before the purchase date.
+    private static let purchaseLabel =
+        #"(?i)\b(?:dato|date|(?:ordre|købs|bon|salgs|faktura)dato)\W*$"#
+    private static let time = #"(?:[01]?\d|2[0-3])[:.][0-5]\d"#
+    /// A time after a date. Not a price, another date, or opening hours ("10:00 - 14:00").
+    private static let timeAfter = #"(?i)^(?!\D{0,10}(?:kr|dkk|usd|eur|[$€£]))\D{0,10}"# + time
+        + #"(?![.\d]*[/.\-]\d)(?!\s*[-–]\s*\d)"#
 
-    /// The purchase date: of the dates that aren't a deadline, the first with a time beside it,
-    /// or else the first. Slashes are US order (MM/DD), but day first on a Danish receipt; the
+    /// The purchase date: of the dates that aren't something else, the first labelled as a date,
+    /// or else the first with a time beside it, or else the first. Slashes are US order (MM/DD), but day first on a Danish receipt; the
     /// other order if that isn't a date. All independent of the device locale; the result is
     /// noon in the current time zone on the Gregorian calendar. Only if there is none does
     /// `NSDataDetector` get a say; its time-only matches (no day component) are ignored.
@@ -138,24 +147,32 @@ public struct HeuristicExtractor: FieldExtractor {
             ($0.element.range.lowerBound, $0.offset) < ($1.element.range.lowerBound, $1.offset)
         }.map(\.element)
         let candidates = (found.isEmpty ? detectedDatesWithRanges(in: text) : found)
-            .filter { !isDeadline($0.range, in: text) }
-        return (candidates.first { hasTimeBeside($0.range, in: text) } ?? candidates.first)?.date
+            .filter { !isOtherDate($0.range, in: text) }
+        return (candidates.first { isLabelled($0.range, in: text) } ?? candidates.first { hasTimeBeside($0.range, in: text) } ?? candidates.first)?.date
+    }
+
+    private static func isLabelled(_ range: Range<String.Index>, in text: String) -> Bool {
+        text[text.lineRange(for: range).lowerBound..<range.lowerBound].range(of: purchaseLabel, options: .regularExpression) != nil
     }
 
     private static func hasTimeBeside(_ range: Range<String.Index>, in text: String) -> Bool {
         let line = text.lineRange(for: range)
-        return text[range.upperBound..<line.upperBound].range(of: #"^\D{0,10}"# + clock, options: .regularExpression) != nil
-            || text[line.lowerBound..<range.lowerBound].range(of: #"\d{1,2}[:.]\d{2}\D{0,6}$"#, options: .regularExpression) != nil
+        return text[range.upperBound..<line.upperBound].range(of: timeAfter, options: .regularExpression) != nil
+            || text[line.lowerBound..<range.lowerBound].range(of: #"(?<![\d.,])"# + time + #"(?::\d{2})?\D{0,6}$"#, options: .regularExpression) != nil
     }
 
-    /// Whether a deadline word comes before the date on its line, or ends the line above it.
-    private static func isDeadline(_ range: Range<String.Index>, in text: String) -> Bool {
+    /// Whether a word for another date comes before this one on its line, or ends the line
+    /// above it. "14 days from 24-12-2026" does name the purchase.
+    private static func isOtherDate(_ range: Range<String.Index>, in text: String) -> Bool {
         func words(in part: Range<String.Index>) -> [NSTextCheckingResult] {
-            deadline.matches(in: text, range: NSRange(part, in: text))
+            otherDate.matches(in: text, range: NSRange(part, in: text))
         }
         let line = text.lineRange(for: range)
-        if !words(in: line.lowerBound..<range.lowerBound).isEmpty { return true }
-        guard line.lowerBound > text.startIndex,
+        if !words(in: line.lowerBound..<range.lowerBound).isEmpty {
+            return text[line.lowerBound..<range.lowerBound]
+                .range(of: #"(?i)\b(?:fra|efter|af|from|after|of)\W*$"#, options: .regularExpression) == nil
+        }
+        guard !hasTimeBeside(range, in: text), line.lowerBound > text.startIndex,
               !text[line.lowerBound..<range.lowerBound].contains(where: { $0.isLetter || $0.isNumber })
         else { return false }
         let above = text.lineRange(for: text.index(before: line.lowerBound)..<line.lowerBound)
@@ -214,7 +231,8 @@ public struct HeuristicExtractor: FieldExtractor {
     private static let months = ["jan", "feb", "mar", "apr", "maj", "jun", "jul", "aug", "sep", "okt", "nov", "dec"]
 
     private static func number(ofMonth name: String) -> Int? {
-        let name = ["may": "maj", "oct": "okt"][name.lowercased()] ?? name.lowercased()
+        let short = String(name.lowercased().prefix(3))
+        let name = ["may": "maj", "oct": "okt"][short] ?? short
         return months.firstIndex(of: name).map { $0 + 1 }
     }
 
@@ -232,7 +250,9 @@ public struct HeuristicExtractor: FieldExtractor {
                 else { return nil }
                 let year = rawYear < 100 ? 2000 + rawYear : rawYear
                 // Rejects month/day out of range and days the month doesn't have.
-                guard (1...12).contains(month), (1...31).contains(day),
+                // A house number and a postcode can look like a date, but not in these years.
+                guard (2000...calendar.component(.year, from: .now) + 1).contains(year),
+                      (1...12).contains(month), (1...31).contains(day),
                       let date = calendar.date(from: DateComponents(year: year, month: month, day: day, hour: 12)),
                       calendar.component(.day, from: date) == day
                 else { return nil }
@@ -267,7 +287,7 @@ public struct HeuristicExtractor: FieldExtractor {
 
     private static func merchant(in lines: [String]) -> String? {
         lines.first { line in
-            guard line.contains(where: \.isLetter) else { return false }
+            guard line.contains(where: \.isLetter), !KnownStores.isGreeting(line) else { return false }
             let range = NSRange(line.startIndex..., in: line)
             if phone.firstMatch(in: line, range: range) != nil { return false }
             if streetLine.firstMatch(in: line, range: range) != nil { return false }

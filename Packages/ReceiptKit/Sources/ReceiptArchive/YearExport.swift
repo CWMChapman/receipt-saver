@@ -19,12 +19,13 @@ public struct YearExportPlan: Sendable {
 
     /// Oldest first.
     public private(set) var entries: [Entry]
-    /// Without returned purchases. Never added across currencies.
+    /// Without returned purchases and their refunds. Never added across currencies.
     public let totals: [Total]
     /// Receipts that match the tag but have no purchase date, so no year.
     public let undated: Int
     public let withoutTotal: Int
     public let returned: Int
+    private let refunds: Set<UUID>
     private let calendar: Calendar
 
     /// `tag` nil means every receipt.
@@ -48,13 +49,38 @@ public struct YearExportPlan: Sendable {
             }
             return Entry(record: record, fileName: "\(candidate).pdf")
         }
-        totals = Dictionary(grouping: chosen.filter { $0.total != nil && $0.returnStatus != .returned }, by: \.currencyCode)
+        let refunds = Self.refundsOfReturned(chosen)
+        totals = Dictionary(grouping: chosen.filter { $0.total != nil && $0.returnStatus != .returned && !refunds.contains($0.id) }, by: \.currencyCode)
             .map { Total(currencyCode: $0.key, amount: $0.value.reduce(0) { $0 + $1.total! }) }
             .sorted { $0.currencyCode < $1.currencyCode }
         undated = tagged.count { $0.purchaseDate == nil }
         withoutTotal = chosen.count { $0.total == nil }
-        returned = chosen.count { $0.returnStatus == .returned }
+        returned = chosen.count { $0.returnStatus == .returned || refunds.contains($0.id) }
+        self.refunds = refunds
         self.calendar = calendar
+    }
+
+    /// The refund receipts that belong to a purchase marked as returned: from the same store or
+    /// of the same amount, and no more than was paid. The purchase is already left out, so
+    /// subtracting them too would count the return twice.
+    private static func refundsOfReturned(_ records: [ReceiptRecord]) -> Set<UUID> {
+        var purchases = records.compactMap { r in
+            r.returnStatus == .returned && (r.total ?? 0) > 0 ? (record: r, left: r.total!) : nil
+        }
+        var found: Set<UUID> = []
+        for refund in records where (refund.total ?? 0) < 0 && refund.returnStatus != .returned {
+            let amount = -refund.total!
+            let match = purchases.firstIndex { purchase in
+                purchase.record.currencyCode == refund.currencyCode && amount <= purchase.left
+                    && (amount == purchase.record.total
+                        || refund.merchantName.map { purchase.record.merchantName?.caseInsensitiveCompare($0) == .orderedSame } == true)
+            }
+            if let match {
+                purchases[match].left -= amount
+                found.insert(refund.id)
+            }
+        }
+        return found
     }
 
     /// The years that have receipts, newest first.
@@ -75,7 +101,7 @@ public struct YearExportPlan: Sendable {
                 ArchiveService.csvText(r.merchantName ?? ""),
                 r.total.map { "\($0)" } ?? "",
                 r.currencyCode,
-                r.returnStatus == .returned ? "returned" : "",
+                r.returnStatus == .returned ? "returned" : refunds.contains(r.id) ? "refund" : "",
                 ArchiveService.csvText(r.tagNames.joined(separator: ";")),
                 ArchiveService.csvText(r.notes ?? ""),
                 entry.fileName,

@@ -39,6 +39,7 @@ struct SettingsView: View {
 
     /// Shared files that couldn't be added.
     @State private var keptFiles: [URL] = []
+    @State private var fileToDelete: URL?
 
     @State private var errorMessage: String?
 
@@ -322,11 +323,22 @@ struct SettingsView: View {
                         }
                     }
                     Button(role: .destructive) {
-                        try? GlanceStorage.inbox?.remove(file)
-                        keptFiles.removeAll { $0 == file }
+                        fileToDelete = file
                     } label: {
                         Label("Delete", systemImage: "trash")
                             .labelStyle(.iconOnly)
+                    }
+                    .confirmationDialog(
+                        "Delete this file?",
+                        isPresented: Binding { fileToDelete == file } set: { if !$0 { fileToDelete = nil } },
+                        titleVisibility: .visible
+                    ) {
+                        Button("Delete", role: .destructive) {
+                            try? GlanceStorage.inbox?.remove(file)
+                            keptFiles.removeAll { $0 == file }
+                        }
+                    } message: {
+                        Text("It may be the only copy.")
                     }
                 }
                 .buttonStyle(.borderless)

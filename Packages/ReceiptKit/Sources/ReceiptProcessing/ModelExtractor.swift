@@ -87,6 +87,12 @@ extension ExtractedFieldValues {
         // A currency printed with the amount ("920,00DKK", "kr. 99,95", "$12.50") is not part of it.
         let currency = #"^\s*(?:[$€£]|kr\.?|[A-Za-z]{3})\s*|\s*(?:[$€£]|kr\.?|[A-Za-z]{3})\s*$"#
         t = t.replacingOccurrences(of: currency, with: "", options: [.regularExpression, .caseInsensitive])
+        // "499,-" is whole kroner, not a refund.
+        if let mark = t.range(of: #"[.,]\s*[-–—]+$"#, options: .regularExpression) {
+            let whole = t[..<mark.lowerBound]
+            guard whole.range(of: #"^(?:\d{1,3}(?:[., ]\d{3})+|\d+)$"#, options: .regularExpression) != nil else { return nil }
+            return Decimal(string: whole.filter(\.isNumber))
+        }
         // A refund, with the minus on either side of the amount or the currency.
         let isNegative = t.hasPrefix("-") || t.hasSuffix("-")
         t = t.trimmingCharacters(in: CharacterSet(charactersIn: "- "))

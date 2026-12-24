@@ -11,6 +11,14 @@ import ReceiptCore
         #expect(KnownStores.name(in: "THE HOME DEPOT\nMore saving.") == "THE HOME DEPOT")
     }
 
+    @Test(arguments: [
+        "KOPI", "KUNDEKVITTERING", "SALES RECEIPT", "CUSTOMER COPY", "FAKTURA", "TAK FOR BESØGET", "DIN BUTIK", "Bon",
+        "THANK YOU FOR SHOPPING",
+    ])
+    func aLineThatSaysNothingComesFirst(line: String) {
+        #expect(KnownStores.name(in: "\(line)\nJYSK\nEksempelvej 1") == "JYSK")
+    }
+
     // A logo set on two lines, with a slogan under it.
     @Test func nameAcrossLinesWithoutTheSlogan() {
         #expect(KnownStores.name(in: "Super\nBrugsen\nLidt mere omtanke\nEksempelvej 1") == "Super Brugsen")
@@ -80,7 +88,8 @@ import ReceiptCore
 
     @Test(arguments: [
         ("-49.95", "-49.95"), ("-49,95", "-49.95"), ("49,95-", "-49.95"), ("-kr. 49,95", "-49.95"), ("49,5", "49.5"),
-        ("1.234,50", "1234.5"), ("1 234,50 kr", "1234.5"), ("1,234", "1234"), ("920,00DKK", "920"),
+        ("1.234,50", "1234.5"), ("1 234,50 kr", "1234.5"), ("499,-", "499"), ("kr. 499,-", "499"),
+        ("DKK 499,-", "499"), ("499.-", "499"), ("1.299,-", "1299"), ("499,00-", "-499"), ("1,234", "1234"), ("920,00DKK", "920"),
     ])
     func totalsKeepSignAndDecimals(printed: String, expected: String) {
         #expect(values(.init(totalAmount: printed), "").total == Decimal(string: expected))
