@@ -66,6 +66,23 @@ import ReceiptCore
         #expect(result.totals.map(\.amount) == [Decimal(string: "0.3")!, 10])
     }
 
+    /// Money that came back isn't an expense.
+    @Test func returnedPurchasesAreMarkedAndNotInTheTotal() {
+        var returned = record("B", "2026-01-02", 100)
+        returned.returnStatus = .returned
+        let result = plan([record("A", "2026-01-01", 100), returned])
+        #expect(result.totals.map(\.amount) == [100])
+        #expect(result.returned == 1)
+        #expect(result.csv().contains("2026-01-02,B,100,DKK,returned,"))
+        #expect(plan([returned]).totals.isEmpty)
+    }
+
+    /// The disk takes these for the same name.
+    @Test func namesThatOnlyDifferInCaseFoldingDoNotCollide() {
+        let names = plan([record("Groß", "2026-01-01", 1), record("GROSS", "2026-01-01", 1)]).entries.map(\.fileName)
+        #expect(names == ["2026-01-01 Groß.pdf", "2026-01-01 GROSS 2.pdf"])
+    }
+
     @Test func fileNamesAreSafeAndUnique() {
         let names = plan([
             record("Jysk", "2026-03-04", 1), record("JYSK", "2026-03-04", 1), record("A/B: \"C\"\n?", "2026-03-05", 1),
@@ -84,11 +101,11 @@ import ReceiptCore
             record("Apotek", "2026-04-01", nil, pages: []),
         ]).csv()
         #expect(csv == [
-            "date,store,total,currency,tags,notes,file",
-            "2026-03-04,\"Jysk, Aalborg\",920.5,DKK,HSA;Home,'=1+1,\"2026-03-04 Jysk, Aalborg.pdf\"",
-            "2026-04-01,Apotek,,DKK,,,",
+            "date,store,total,currency,status,tags,notes,file",
+            "2026-03-04,\"Jysk, Aalborg\",920.5,DKK,,HSA;Home,'=1+1,\"2026-03-04 Jysk, Aalborg.pdf\"",
+            "2026-04-01,Apotek,,DKK,,,,",
             "",
-            "Total,,920.5,DKK,,,",
+            "Total,,920.5,DKK,,,,",
             "",
         ].joined(separator: "\r\n"))
     }

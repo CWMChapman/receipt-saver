@@ -40,6 +40,48 @@ import ReceiptGlance
         #expect(SharedInbox(folder: root).files().isEmpty)
     }
 
+    /// A file that took the app down must not be tried again by itself at the next launch.
+    @Test func anInterruptedFileIsSetAsideNotRetried() throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let inbox = SharedInbox(folder: root)
+        try inbox.add(copying: file("bad", "pdf"), fallbackExtension: "pdf")
+        try inbox.add(copying: file("good", "pdf"), fallbackExtension: "pdf")
+        _ = try inbox.begin(inbox.files()[0])
+
+        let relaunched = SharedInbox(folder: root)
+        #expect(try relaunched.files().map { try String(contentsOf: $0, encoding: .utf8) } == ["good"])
+        #expect(relaunched.setAsideInterrupted() == 1)
+        #expect(relaunched.setAsideInterrupted() == 0)
+        #expect(try relaunched.setAsideFiles().map { try String(contentsOf: $0, encoding: .utf8) } == ["bad"])
+        #expect(relaunched.files().count == 1)
+
+        try relaunched.putBack(relaunched.setAsideFiles()[0])
+        #expect(try relaunched.files().map { try String(contentsOf: $0, encoding: .utf8) } == ["bad", "good"])
+    }
+
+    @Test func aFileThatCannotBeReadIsKept() throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let inbox = SharedInbox(folder: root)
+        try inbox.add(copying: file("locked", "pdf"), fallbackExtension: "pdf")
+        try inbox.setAside(inbox.begin(inbox.files()[0]))
+        #expect(inbox.files().isEmpty)
+        let kept = try #require(inbox.setAsideFiles().first)
+        #expect(abs(try #require(SharedInbox.dateShared(kept)).timeIntervalSinceNow) < 60)
+        try inbox.remove(kept)
+        #expect(inbox.setAsideFiles().isEmpty)
+    }
+
+    @Test func oldHalfCopiedFilesAreCleanedUp() throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let old = root.appendingPathComponent(".old.pdf"), new = root.appendingPathComponent(".new.pdf")
+        for url in [old, new] { try Data("x".utf8).write(to: url) }
+        try FileManager.default.setAttributes([.modificationDate: Date.now.addingTimeInterval(-2 * 86_400)], ofItemAtPath: old.path)
+        SharedInbox(folder: root).removeAbandonedCopies()
+        #expect(!FileManager.default.fileExists(atPath: old.path))
+        #expect(FileManager.default.fileExists(atPath: new.path))
+    }
+
     @Test func removedFilesAreGone() throws {
         defer { try? FileManager.default.removeItem(at: root) }
         let inbox = SharedInbox(folder: root)

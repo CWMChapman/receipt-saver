@@ -34,6 +34,8 @@ final class ZoomingImageScrollView: UIScrollView, UIScrollViewDelegate {
     init() {
         super.init(frame: .zero)
         delegate = self
+        // The page around it should answer a tap on the status bar.
+        scrollsToTop = false
         maximumZoomScale = 8
         showsVerticalScrollIndicator = false
         showsHorizontalScrollIndicator = false

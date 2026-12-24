@@ -344,7 +344,14 @@ final class AppModel {
         for tag in summary.tags {
             tags.add(tag)
         }
-        Task { await self.rescheduleAllReminders() }
+        Task {
+            await self.rescheduleAllReminders()
+            guard let warranties = try? await self.store.warranties(),
+                  warranties.contains(where: { $0.until > .now })
+            else { return }
+            await self.requestNotificationAuthorizationIfNeeded()
+            self.updateWarrantyReminders(after: .zero)
+        }
         return summary
     }
 
@@ -464,7 +471,10 @@ final class AppModel {
             lastError = String(localized: "The warranty couldn't be saved.")
             return
         }
-        if until != nil { await requestNotificationAuthorizationIfNeeded() }
+        guard until != nil else { return }
+        await requestNotificationAuthorizationIfNeeded()
+        // The pass the change set off may have run before the user answered.
+        updateWarrantyReminders(after: .zero)
     }
 
     /// Brings the warranty reminders up to date with every receipt, `delay` after the last

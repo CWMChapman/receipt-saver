@@ -2,6 +2,7 @@ import SwiftUI
 import UniformTypeIdentifiers
 import ReceiptArchive
 import ReceiptCore
+import ReceiptGlance
 #if os(macOS)
 import AppKit
 #endif
@@ -36,6 +37,9 @@ struct SettingsView: View {
     @State private var yearTag: String?
     @State private var yearResult: YearExportResult?
 
+    /// Shared files that couldn't be added.
+    @State private var keptFiles: [URL] = []
+
     @State private var errorMessage: String?
 
     private struct TagDeletion: Identifiable {
@@ -55,8 +59,12 @@ struct SettingsView: View {
             tagsSection
             dataSection
             if !years.isEmpty { yearSection }
+            if !keptFiles.isEmpty { keptFilesSection }
         }
-        .task { await loadYears() }
+        .task {
+            keptFiles = GlanceStorage.inbox?.setAsideFiles() ?? []
+            await loadYears()
+        }
         .formStyle(.grouped)
         .onChange(of: leadDays) { app.reminderLeadDaysChanged() }
         .fileImporter(isPresented: $isPickingFolder, allowedContentTypes: [.folder]) { result in
@@ -278,6 +286,9 @@ struct SettingsView: View {
     /// What was exported, and what the user should know is missing from it.
     private static func yearMessage(_ result: YearExportResult) -> String {
         var lines = [String(inflecting: AttributedString(localized: "^[\(result.receipts) receipt](inflect: true) exported."))]
+        if result.returned > 0 {
+            lines.append(String(localized: "Returned, so not in the totals: \(result.returned)"))
+        }
         if result.undated > 0 {
             lines.append(String(localized: "Left out because they have no purchase date: \(result.undated)"))
         }
@@ -288,6 +299,43 @@ struct SettingsView: View {
             lines.append(String(localized: "Listed without a PDF because an image is missing: \(result.missingImages)"))
         }
         return lines.joined(separator: "\n")
+    }
+
+    private var keptFilesSection: some View {
+        Section {
+            ForEach(keptFiles, id: \.self) { file in
+                HStack {
+                    ShareLink(item: file) {
+                        Label {
+                            Text("Shared \((SharedInbox.dateShared(file) ?? .now).formatted(date: .abbreviated, time: .shortened))")
+                        } icon: {
+                            Image(systemName: "doc.badge.ellipsis")
+                        }
+                    }
+                    Spacer()
+                    Button("Try Again") {
+                        try? GlanceStorage.inbox?.putBack(file)
+                        keptFiles.removeAll { $0 == file }
+                        Task {
+                            await app.importSharedFiles()
+                            keptFiles = GlanceStorage.inbox?.setAsideFiles() ?? []
+                        }
+                    }
+                    Button(role: .destructive) {
+                        try? GlanceStorage.inbox?.remove(file)
+                        keptFiles.removeAll { $0 == file }
+                    } label: {
+                        Label("Delete", systemImage: "trash")
+                            .labelStyle(.iconOnly)
+                    }
+                }
+                .buttonStyle(.borderless)
+            }
+        } header: {
+            Text("Shared Files That Couldn't Be Added")
+        } footer: {
+            Text("Tap a file to save or open it somewhere else. A PDF with a password can't be added.")
+        }
     }
 
     private func loadYears() async {

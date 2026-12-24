@@ -55,6 +55,9 @@
     "^[%lld receipt](inflect: true) exported." : {
 
     },
+    "^[%lld shared file](inflect: true) couldn't be added. You can find what was kept in Settings." : {
+
+    },
     "^[%lld year](inflect: true) from purchase" : {
 
     },
@@ -521,6 +524,9 @@
     "Returned" : {
 
     },
+    "Returned, so not in the totals: %lld" : {
+
+    },
     "Review" : {
 
     },
@@ -570,6 +576,12 @@
     "Share PDF" : {
 
     },
+    "Shared %@" : {
+
+    },
+    "Shared Files That Couldn't Be Added" : {
+
+    },
     "Show Barcode" : {
 
     },
@@ -613,6 +625,9 @@
 
     },
     "Tags" : {
+
+    },
+    "Tap a file to save or open it somewhere else. A PDF with a password can't be added." : {
 
     },
     "That export was made by a newer version of Receipt Saver. Update the app, then try again." : {
@@ -712,6 +727,9 @@
 
     },
     "Total in %@" : {
+
+    },
+    "Try Again" : {
 
     },
     "Undo" : {

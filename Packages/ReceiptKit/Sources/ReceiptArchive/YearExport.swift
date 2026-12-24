@@ -19,11 +19,12 @@ public struct YearExportPlan: Sendable {
 
     /// Oldest first.
     public private(set) var entries: [Entry]
-    /// Never added across currencies.
+    /// Without returned purchases. Never added across currencies.
     public let totals: [Total]
     /// Receipts that match the tag but have no purchase date, so no year.
     public let undated: Int
     public let withoutTotal: Int
+    public let returned: Int
     private let calendar: Calendar
 
     /// `tag` nil means every receipt.
@@ -40,18 +41,19 @@ public struct YearExportPlan: Sendable {
             let name = "\(Self.day(record.purchaseDate!, calendar)) \(Self.safeName(record.merchantName))"
             var candidate = name
             var n = 2
-            // Most disks here ignore case.
-            while !taken.insert(candidate.lowercased()).inserted {
+            // Most disks here ignore case, and take "ß" and "SS" for the same.
+            while !taken.insert(candidate.folding(options: .caseInsensitive, locale: nil)).inserted {
                 candidate = "\(name) \(n)"
                 n += 1
             }
             return Entry(record: record, fileName: "\(candidate).pdf")
         }
-        totals = Dictionary(grouping: chosen.filter { $0.total != nil }, by: \.currencyCode)
+        totals = Dictionary(grouping: chosen.filter { $0.total != nil && $0.returnStatus != .returned }, by: \.currencyCode)
             .map { Total(currencyCode: $0.key, amount: $0.value.reduce(0) { $0 + $1.total! }) }
             .sorted { $0.currencyCode < $1.currencyCode }
         undated = tagged.count { $0.purchaseDate == nil }
         withoutTotal = chosen.count { $0.total == nil }
+        returned = chosen.count { $0.returnStatus == .returned }
         self.calendar = calendar
     }
 
@@ -65,7 +67,7 @@ public struct YearExportPlan: Sendable {
     }
 
     func csv() -> String {
-        var rows = [["date", "store", "total", "currency", "tags", "notes", "file"]]
+        var rows = [["date", "store", "total", "currency", "status", "tags", "notes", "file"]]
         for entry in entries {
             let r = entry.record
             rows.append([
@@ -73,13 +75,14 @@ public struct YearExportPlan: Sendable {
                 ArchiveService.csvText(r.merchantName ?? ""),
                 r.total.map { "\($0)" } ?? "",
                 r.currencyCode,
+                r.returnStatus == .returned ? "returned" : "",
                 ArchiveService.csvText(r.tagNames.joined(separator: ";")),
                 ArchiveService.csvText(r.notes ?? ""),
                 entry.fileName,
             ])
         }
         rows.append([])
-        for total in totals { rows.append(["Total", "", "\(total.amount)", total.currencyCode, "", "", ""]) }
+        for total in totals { rows.append(["Total", "", "\(total.amount)", total.currencyCode, "", "", "", ""]) }
         return rows.map { $0.map(ArchiveService.csvField).joined(separator: ",") + "\r\n" }.joined()
     }
 
@@ -104,6 +107,8 @@ public struct YearExportResult: Sendable {
     public var receipts: Int
     public var undated: Int
     public var withoutTotal: Int
+    /// Listed, but not in the totals.
+    public var returned: Int
     /// Receipts listed without a PDF because an image is missing or unreadable.
     public var missingImages: Int
 }
@@ -140,7 +145,7 @@ extension ArchiveService {
             try fm.moveItem(at: staging, to: folder)
             return YearExportResult(
                 folder: folder, receipts: plan.entries.count, undated: plan.undated,
-                withoutTotal: plan.withoutTotal, missingImages: missing)
+                withoutTotal: plan.withoutTotal, returned: plan.returned, missingImages: missing)
         } catch {
             try? fm.removeItem(at: staging)
             throw error
