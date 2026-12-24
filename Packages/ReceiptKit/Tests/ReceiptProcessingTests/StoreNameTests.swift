@@ -1,0 +1,159 @@
+import Foundation
+import Testing
+import ReceiptCore
+@testable import ReceiptProcessing
+
+@Suite struct KnownStoresTests {
+    @Test func namesOnOneLine() {
+        #expect(KnownStores.name(in: "JYSK\nEksempelvej 1") == "JYSK")
+        #expect(KnownStores.name(in: "\n  Lidl  \n") == "Lidl")
+        #expect(KnownStores.name(in: "Velkommen til\nMENY") == "MENY")
+        #expect(KnownStores.name(in: "THE HOME DEPOT\nMore saving.") == "THE HOME DEPOT")
+    }
+
+    // A logo set on two lines, with a slogan under it.
+    @Test func nameAcrossLinesWithoutTheSlogan() {
+        #expect(KnownStores.name(in: "Super\nBrugsen\nLidt mere omtanke\nEksempelvej 1") == "Super Brugsen")
+    }
+
+    @Test func onlyWholeLinesNearTheTopCount() {
+        #expect(KnownStores.name(in: "Lidlbutikken") == nil)
+        #expect(KnownStores.name(in: "Salling Bank\nEksempelvej 1") == nil)
+        #expect(KnownStores.name(in: "Kaffebaren\nDu blev betjent af\nIrma") == nil)
+        #expect(KnownStores.name(in: "Føtex Food\nEksempelvej 1\nSalling") == nil)
+        #expect(KnownStores.name(in: "") == nil)
+    }
+
+    // Chains named after an everyday word: the line may be about something else.
+    @Test func everydayWordsAreNotEnough() {
+        #expect(KnownStores.name(in: "Café Eksempel\nMagasin\nEksempeltorv 1") == nil)
+        #expect(KnownStores.name(in: "Starbucks\nTarget\n1 Main St") == nil)
+        #expect(KnownStores.name(in: "Normal\nCafé") == nil)
+    }
+
+    // On Danish receipts "Netto" also labels the pre-tax amount.
+    @Test func nettoAmountIsNotTheStore() {
+        #expect(KnownStores.name(in: "Kiosken\nKaffe 25,00\nNetto\n20,00") == nil)
+        #expect(KnownStores.name(in: "Netto DKK 736,00") == nil)
+    }
+
+    // Vision rates "PJYSK" and "JYSK" alike when it reads the bird in the logo as a letter.
+    @Test func unsureReadingPrefersAKnownStore() {
+        #expect(TextRecognizer.best(of: [("PJYSK", 0.3), ("JYSK", 0.3), ("PYSK", 0.3)]) == "JYSK")
+        #expect(TextRecognizer.best(of: [("Kiosk", 0.3), ("Kiosken", 0.3)]) == "Kiosk")
+        // A confident reading stands.
+        #expect(TextRecognizer.best(of: [("LIDO", 1.0), ("LIDL", 0.3)]) == "LIDO")
+        #expect(TextRecognizer.best(of: []) == nil)
+    }
+}
+
+/// How a model answer is checked against the text it came from.
+@Suite struct ModelAnswerTests {
+    private func values(_ guess: ReceiptFieldsGuess, _ text: String) -> ExtractedFieldValues {
+        ModelExtractor.values(from: guess, text: text)
+    }
+
+    @Test func knownStoreBeatsTheModel() {
+        let text = "Super\nBrugsen\nLidt mere omtanke"
+        #expect(values(.init(merchantName: "Super Brugsen Lidt mere omtanke"), text).merchantName == "Super Brugsen")
+    }
+
+    @Test func aDifferentNameFromTheModelStands() {
+        #expect(values(.init(merchantName: "Power Yoga Studio"), "Power Yoga Studio\n1 Main St").merchantName == "Power Yoga Studio")
+        #expect(values(.init(merchantName: "Café Eksempel"), "Café Eksempel\nSalling\nEksempelvej 1").merchantName == "Café Eksempel")
+    }
+
+    @Test func knownStoreReplacesAnItem() {
+        #expect(values(.init(merchantName: "JULEØL"), "MENY\nEksempelvej 1\nJULEØL 39,95").merchantName == "MENY")
+    }
+
+    // A date or a phone number after the name is not an amount.
+    @Test func nameNextToADateOrPhoneNumberIsKept() {
+        #expect(values(.init(merchantName: "Café Eksempel"), "Café Eksempel 24.12.26\nEksempelvej 1").merchantName == "Café Eksempel")
+        #expect(values(.init(merchantName: "Café Eksempel"), "Kvittering\nCafé Eksempel tlf 12.34.56.78").merchantName == "Café Eksempel")
+    }
+
+    @Test func aParagraphIsNotAName() {
+        #expect(values(.init(merchantName: String(repeating: "Kiosken ", count: 20)), "").merchantName == nil)
+    }
+
+    @Test func amountsAtTheEndOfALine() {
+        for line in ["KAFFE 25,00", "RABAT 9,95-", "TOTAL 920,00DKK", "TV 1.234,50", "TV 1,234.50", "KAFFE 25, 00", "-25,00"] {
+            #expect(ReceiptText.endsWithAmount(line), "\(line)")
+        }
+        for line in ["Kiosken 24.12.26", "Tlf 12.34.56.78", "Kiosken", "Eksempelvej 10"] {
+            #expect(!ReceiptText.endsWithAmount(line), "\(line)")
+        }
+    }
+
+    @Test func anItemIsNotTheStore() {
+        let text = "Kiosken\nEksempelvej 1\nJULEØL 50 CL 39,95\nRABAT 9,99-\nAT BETALE 29,96"
+        #expect(values(.init(merchantName: "JULEØL"), text).merchantName == nil)
+        #expect(values(.init(merchantName: "Kiosken"), text).merchantName == "Kiosken")
+        // Not printed as such (the model tidied it up): kept.
+        #expect(values(.init(merchantName: "Kiosken ApS"), text).merchantName == "Kiosken ApS")
+        // Only named in the footer, because the logo wasn't read.
+        #expect(values(.init(merchantName: "Hjørnet"), text + "\nTak fordi du handlede hos Hjørnet").merchantName == "Hjørnet")
+    }
+
+    @Test func strayQuotesAreTrimmedFromTheAddress() {
+        #expect(values(.init(storeAddress: "Eksempelvej 10, 1000 København”, "), "").merchantAddress == "Eksempelvej 10, 1000 København")
+        #expect(values(.init(storeAddress: "“Eksempelvej 10”"), "").merchantAddress == "Eksempelvej 10")
+    }
+
+    @Test func pastedReceiptIsNotAnAddress() {
+        #expect(values(.init(storeAddress: "Eksempelvej 10, 1000 København, KAFFE 25,00, RABAT 5,00-"), "").merchantAddress == nil)
+        #expect(values(.init(storeAddress: String(repeating: "Eksempelvej 10, ", count: 20)), "").merchantAddress == nil)
+        // House numbers and floors aren't amounts.
+        for address in ["Eksempelpladsen 16, 19. sal, 1550 København V", "Eksempelvej 10, 12 tv, 8000 Aarhus C",
+                        "Eksempelvej 43, 45 og 47, 2800 Lyngby", "Eksempelvej 10, 1000 København, Tlf. 12.34.56.78"] {
+            #expect(values(.init(storeAddress: address), "").merchantAddress == address)
+        }
+        // An ordinary long address stays.
+        let long = "4500 Industrial Oaks Blvd, Suite 210, Austin, TX 78735-1234"
+        #expect(values(.init(storeAddress: long), "").merchantAddress == long)
+    }
+
+    // "kr" alone could be Danish, Swedish or Norwegian; a Danish registration number settles it.
+    @Test func danishRegistrationSettlesKroner() {
+        #expect(values(.init(currencyCode: "NOK"), "CVR.NR.12345678").currencyCode == "DKK")
+        #expect(values(.init(currencyCode: "EUR"), "CVR.NR.12345678").currencyCode == "EUR")
+        #expect(values(.init(currencyCode: "NOK"), "Org.nr 123 456 789").currencyCode == "NOK")
+    }
+
+    private func date(_ iso: String, printed text: String) -> String? {
+        values(.init(purchaseDateISO: iso), text).purchaseDate.map {
+            let c = Calendar.current.dateComponents([.year, .month, .day], from: $0)
+            return String(format: "%04d-%02d-%02d", c.year!, c.month!, c.day!)
+        }
+    }
+
+    @Test func misreadDateIsCorrected() {
+        // Day and month swapped; the 16 of the time taken for the day.
+        #expect(date("2026-07-11", printed: "Bon: 123 07 11 2026 12:30:15") == "2026-11-07")
+        #expect(date("2026-12-16", printed: "Bon : 123 10 12 2026 16:20:10") == "2026-12-10")
+        // The same number elsewhere on the receipt doesn't make it the day.
+        #expect(date("2026-12-16", printed: "KAFFE 16 STK\n10 12 2026 16:20:10") == "2026-12-10")
+        #expect(date("2026-11-07", printed: "Bon: 123 07 11 2026 12:30:15") == "2026-11-07")
+    }
+
+    // A date we can't read ourselves is no reason to prefer another one on the receipt.
+    @Test func dateInAnotherFormatIsKept() {
+        for printed in ["24. oktober 2026 12:40", "24/10-26", "24 10 26", "24. 10. 2026", "20261024", "26-10-24 16:20"] {
+            #expect(date("2026-10-24", printed: printed + "\nByttes inden 24-01-2027") == "2026-10-24", "\(printed)")
+        }
+        #expect(date("2026-10-24", printed: "Tlf. 12.10.22.33\n24. okt 2026") == "2026-10-24")
+        #expect(date("2026-12-16", printed: "16. december 2026 16:10\nByttes inden 31-12-2026") == "2026-12-16")
+    }
+
+    @Test func dateOnTheReceiptIsKept() {
+        // Slashes can be either order; the model may know which from the rest of the receipt.
+        #expect(date("2026-04-03", printed: "03/04/2026") == "2026-04-03")
+        #expect(date("2026-03-04", printed: "03/04/2026") == "2026-03-04")
+        // Any date printed will do, also with a short year or a month name.
+        #expect(date("2026-11-24", printed: "Gavekort 2027-01-31\n24-11-26 12:42") == "2026-11-24")
+        #expect(date("2026-12-18", printed: "Expires 01/31/2027\nDec 18, 2026") == "2026-12-18")
+        // Nothing to check against.
+        #expect(date("2026-12-18", printed: "Tak for besøget") == "2026-12-18")
+    }
+}

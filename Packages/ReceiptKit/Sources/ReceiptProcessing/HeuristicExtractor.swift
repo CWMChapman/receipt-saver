@@ -3,7 +3,7 @@ import ReceiptCore
 
 /// A small rule-based fallback for when the on-device model is unavailable:
 /// dates and addresses via `NSDataDetector`, the amount next to a TOTAL label, and the first
-/// meaningful line as the merchant. It does not set `recognizedText`; the pipeline does.
+/// meaningful line, or a known store named near the top, as the merchant. It does not set `recognizedText`; the pipeline does.
 public struct HeuristicExtractor: FieldExtractor {
     public init() {}
 
@@ -13,7 +13,7 @@ public struct HeuristicExtractor: FieldExtractor {
             .filter { !$0.isEmpty }
         let total = Self.total(in: lines)
         return ExtractedFieldValues(
-            merchantName: Self.merchant(in: lines),
+            merchantName: KnownStores.name(in: text) ?? Self.merchant(in: lines),
             merchantAddress: Self.address(in: text),
             purchaseDate: Self.date(in: text),
             total: total?.amount,
@@ -57,7 +57,7 @@ public struct HeuristicExtractor: FieldExtractor {
     private static let danishRegistration = try! NSRegularExpression(
         pattern: #"\b(?:CVR|SE)[\s.\-:]*(?:NR|NUMMER)?[\s.:]*\d{8}\b"#, options: [.caseInsensitive])
 
-    private static func impliedCurrency(in text: String) -> String? {
+    static func impliedCurrency(in text: String) -> String? {
         let range = NSRange(text.startIndex..., in: text)
         return danishRegistration.firstMatch(in: text, range: range) == nil ? nil : "DKK"
     }
@@ -106,32 +106,75 @@ public struct HeuristicExtractor: FieldExtractor {
     /// in the current time zone on the Gregorian calendar. Invalid dates such as 02/30 fall
     /// through to `NSDataDetector`, whose time-only matches (no day component) are ignored.
     private static func date(in text: String) -> Date? {
+        numericDates(in: text, [(numericDate, 3, 1, 2), (isoDate, 1, 2, 3), (dayMonthYear, 4, 3, 1)]).first
+            ?? detectedDates(in: text).first
+    }
+
+    /// 24-11-26, 24.11.26. Not used to find the date, only to check one.
+    private static let dayMonthShortYear = try! NSRegularExpression(pattern: #"\b(\d{1,2})([.\-])(\d{1,2})\2(\d{2})\b"#)
+
+    /// Every date the text could be read to contain, for checking the model's answer. Slashes
+    /// are read in both orders.
+    static func possibleDates(in text: String) -> [Date] {
+        numericDates(in: text, [
+            (numericDate, 3, 1, 2), (numericDate, 3, 2, 1), (isoDate, 1, 2, 3),
+            (dayMonthYear, 4, 3, 1), (dayMonthShortYear, 4, 3, 1),
+        ]) + detectedDates(in: text)
+    }
+
+    /// The printed date the model misread as `date`, if it made one of the mistakes it is known
+    /// for: swapping day and month, or taking the day from the time ("10 12 2026 16:20" as
+    /// the 16th). Any other date stands, since it may be printed in a way not read here.
+    static func correction(of date: Date, in text: String) -> Date? {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = .current
-        let whole = NSRange(text.startIndex..., in: text)
-        /// (regex, capture groups for year, month, day)
-        let shapes: [(NSRegularExpression, year: Int, month: Int, day: Int)] = [
-            (numericDate, 3, 1, 2), (isoDate, 1, 2, 3), (dayMonthYear, 4, 3, 1),
-        ]
-        for (regex, y, m, d) in shapes {
-            for match in regex.matches(in: text, range: whole) {
+        func parts(_ date: Date) -> DateComponents { calendar.dateComponents([.year, .month, .day], from: date) }
+        let guess = parts(date)
+        let printed = possibleDates(in: text)
+        guard let day = guess.day, !printed.contains(where: { parts($0) == guess }) else { return nil }
+        if let swapped = printed.first(where: {
+            let p = parts($0)
+            return p.year == guess.year && p.month == guess.day && p.day == guess.month
+        }) { return swapped }
+
+        let dateThenHour = #"\d{1,4}[ ./\-]\d{1,2}[ ./\-]\d{1,4}(?=\D{1,10}0?\#(day):\d{2})"#
+        guard let r = text.range(of: dateThenHour, options: .regularExpression) else { return nil }
+        return possibleDates(in: String(text[r])).first {
+            parts($0).year == guess.year && parts($0).month == guess.month
+        }
+    }
+
+    /// The valid dates of these shapes, in the order of the shapes, then of the text. `year`,
+    /// `month` and `day` are capture groups.
+    private static func numericDates(
+        in text: String, _ shapes: [(regex: NSRegularExpression, year: Int, month: Int, day: Int)]
+    ) -> [Date] {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = .current
+        return shapes.flatMap { shape in
+            shape.regex.matches(in: text, range: NSRange(text.startIndex..., in: text)).compactMap { match in
                 func part(_ i: Int) -> Int? { Range(match.range(at: i), in: text).flatMap { Int(text[$0]) } }
-                guard let rawYear = part(y), let month = part(m), let day = part(d) else { continue }
+                guard let rawYear = part(shape.year), let month = part(shape.month), let day = part(shape.day)
+                else { return nil }
                 let year = rawYear < 100 ? 2000 + rawYear : rawYear
                 // Rejects month/day out of range and days the month doesn't have.
-                if (1...12).contains(month), (1...31).contains(day),
-                   let date = calendar.date(from: DateComponents(year: year, month: month, day: day, hour: 12)),
-                   calendar.dateComponents([.month, .day], from: date).day == day {
-                    return date
-                }
+                guard (1...12).contains(month), (1...31).contains(day),
+                      let date = calendar.date(from: DateComponents(year: year, month: month, day: day, hour: 12)),
+                      calendar.component(.day, from: date) == day
+                else { return nil }
+                return date
             }
         }
-        guard let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.date.rawValue) else { return nil }
-        return detector.matches(in: text, range: whole).first { match in
-            guard let r = Range(match.range, in: text) else { return false }
+    }
+
+    private static func detectedDates(in text: String) -> [Date] {
+        guard let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.date.rawValue) else { return [] }
+        return detector.matches(in: text, range: NSRange(text.startIndex..., in: text)).compactMap { match in
+            guard let r = Range(match.range, in: text) else { return nil }
             let matched = String(text[r])
-            return dateShape.firstMatch(in: matched, range: NSRange(matched.startIndex..., in: matched)) != nil
-        }?.date
+            guard dateShape.firstMatch(in: matched, range: NSRange(matched.startIndex..., in: matched)) != nil else { return nil }
+            return match.date
+        }
     }
 
     private static func address(in text: String) -> String? {

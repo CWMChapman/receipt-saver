@@ -5,7 +5,7 @@ import ReceiptCore
 /// What the on-device model is asked to produce. Every field is optional so the model can say "not present".
 @Generable
 public struct ReceiptFieldsGuess: Sendable, Equatable {
-    @Guide(description: "The store or merchant name as printed at the top of the receipt.")
+    @Guide(description: "The store or merchant name as printed at the top of the receipt. Only the name, without a slogan or tagline.")
     public var merchantName: String?
 
     @Guide(description: "The purchase date in yyyy-MM-dd format.")
@@ -17,7 +17,7 @@ public struct ReceiptFieldsGuess: Sendable, Equatable {
     @Guide(description: "The three-letter ISO 4217 currency code, for example USD.")
     public var currencyCode: String?
 
-    @Guide(description: "The store's street address as printed on the receipt.")
+    @Guide(description: "The store's street address, postcode and town, as printed near the top of the receipt.")
     public var storeAddress: String?
 
     public init(
@@ -32,6 +32,21 @@ public struct ReceiptFieldsGuess: Sendable, Equatable {
         self.totalAmount = totalAmount
         self.currencyCode = currencyCode
         self.storeAddress = storeAddress
+    }
+}
+
+private extension ReceiptFieldsGuess {
+    init(partial: PartiallyGenerated) {
+        self.init(
+            merchantName: partial.merchantName ?? nil,
+            purchaseDateISO: partial.purchaseDateISO ?? nil,
+            totalAmount: partial.totalAmount ?? nil,
+            currencyCode: partial.currencyCode ?? nil,
+            storeAddress: partial.storeAddress ?? nil)
+    }
+
+    var fieldCount: Int {
+        [merchantName, purchaseDateISO, totalAmount, currencyCode, storeAddress].count { $0 != nil }
     }
 }
 
@@ -98,23 +113,76 @@ public struct ModelExtractor: FieldExtractor {
 
     static let instructions = "Extract fields from receipt text. Return nil for anything not present."
     static let maxCharacters = 6_000
+    /// The likeliest answer rather than a random one: these are facts to copy. A full answer
+    /// takes about 80 tokens; the limit is for when the model doesn't stop, which otherwise
+    /// lasts minutes.
+    private static let options = GenerationOptions(samplingMode: .greedy, maximumResponseTokens: 300)
 
     public init() {}
+
+    /// The guess as typed values, without what the receipt's text shows to be wrong.
+    static func values(from guess: ReceiptFieldsGuess, text: String) -> ExtractedFieldValues {
+        var values = ExtractedFieldValues(guess: guess)
+        if let name = values.merchantName, name.count > 80 || isItem(name, in: text) {
+            values.merchantName = nil
+        }
+        // A known store settles the name's extent, but doesn't replace a different name.
+        if let known = KnownStores.name(in: text), values.merchantName.map({ KnownStores.overlap($0, known) }) ?? true {
+            values.merchantName = known
+        }
+        values.merchantAddress = values.merchantAddress.flatMap(address)
+        if let date = values.purchaseDate, let correction = HeuristicExtractor.correction(of: date, in: text) {
+            values.purchaseDate = correction
+        }
+        // "kr" doesn't say which country's; a Danish registration number does.
+        if ["NOK", "SEK"].contains(values.currencyCode), let implied = HeuristicExtractor.impliedCurrency(in: text) {
+            values.currencyCode = implied
+        }
+        return values
+    }
+
+    /// Whether `name` is only printed on lines with an amount, so something bought.
+    private static func isItem(_ name: String, in text: String) -> Bool {
+        let lines = text.components(separatedBy: .newlines).filter { $0.localizedCaseInsensitiveContains(name) }
+        return !lines.isEmpty && lines.allSatisfy(ReceiptText.endsWithAmount)
+    }
+
+    /// Without quotes and separators the model leaves around it. Nil if the model pasted more
+    /// of the receipt than an address.
+    private static func address(_ guess: String) -> String? {
+        let trimmed = guess.trimmingCharacters(in: CharacterSet(charactersIn: "\"“”„‘’',;").union(.whitespacesAndNewlines))
+        guard !trimmed.isEmpty, trimmed.count <= 120, !ReceiptText.containsAmount(trimmed) else { return nil }
+        return trimmed
+    }
 
     public func extract(from text: String) async throws -> ExtractedFieldValues {
         let model = SystemLanguageModel.default
         guard case .available = model.availability else { throw Unavailable() }
         let session = LanguageModelSession(model: model, instructions: Self.instructions)
         let prompt = String(text.prefix(Self.maxCharacters))
-        let response = try await session.respond(to: prompt, generating: ReceiptFieldsGuess.self)
-        return ExtractedFieldValues(guess: response.content)
+        // Streamed, so an answer cut off at the limit still gives the fields finished before it.
+        var guess = ReceiptFieldsGuess()
+        var finished = ReceiptFieldsGuess()
+        var isComplete = false
+        for try await snapshot in session.streamResponse(
+            to: prompt, generating: ReceiptFieldsGuess.self, options: Self.options) {
+            let next = ReceiptFieldsGuess(partial: snapshot.content)
+            // Fields are written one at a time: a new one means the others are finished.
+            if next.fieldCount > guess.fieldCount { finished = guess }
+            guess = next
+            isComplete = snapshot.rawContent.isComplete
+        }
+        if !isComplete { guess = finished }
+        return Self.values(from: guess, text: text)
     }
 }
 
 /// Uses `primary`; if it throws, uses `fallback`; otherwise fills the primary's nil fields from the
 /// fallback, and takes the fallback's total over the primary's. The fallback's total comes from a
 /// line labelled TOTAL, which beats the model: on a receipt that also prints a pre-tax amount
-/// (Danish "Netto") the model sometimes picks that one. The currency stays the primary's.
+/// (Danish "Netto") the model sometimes picks that one. The currency stays the primary's. The
+/// fallback's address is also taken when it is the primary's and more: the model sometimes
+/// leaves out the street.
 public struct ChainedExtractor: FieldExtractor {
     private let primary: any FieldExtractor
     private let fallback: any FieldExtractor
@@ -134,7 +202,9 @@ public struct ChainedExtractor: FieldExtractor {
         guard let backup = try? await fallback.extract(from: text) else { return result }
         result.total = backup.total ?? result.total
         result.merchantName = result.merchantName ?? backup.merchantName
-        result.merchantAddress = result.merchantAddress ?? backup.merchantAddress
+        if let address = backup.merchantAddress, Self.adds(address, to: result.merchantAddress) {
+            result.merchantAddress = address
+        }
         result.purchaseDate = result.purchaseDate ?? backup.purchaseDate
         result.currencyCode = result.currencyCode ?? backup.currencyCode
         result.recognizedText = result.recognizedText ?? backup.recognizedText
@@ -142,5 +212,12 @@ public struct ChainedExtractor: FieldExtractor {
         result.latitude = result.latitude ?? backup.latitude
         result.longitude = result.longitude ?? backup.longitude
         return result
+    }
+
+    /// Whether `address` is all of `partial` and more, comparing letters and digits only.
+    private static func adds(_ address: String, to partial: String?) -> Bool {
+        guard let partial else { return true }
+        func key(_ s: String) -> String { String(s.lowercased().filter { $0.isLetter || $0.isNumber }) }
+        return key(address) != key(partial) && key(address).contains(key(partial))
     }
 }
