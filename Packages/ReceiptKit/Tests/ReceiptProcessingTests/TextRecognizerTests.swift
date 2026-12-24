@@ -143,6 +143,36 @@ private func renderReceipt(_ lines: [(label: String, amount: String)], tilt: Dou
         }
     }
 
+    /// A screenshot of a whole web page: read in one go, nothing on it is found.
+    @Test func everyRowOfATallPageIsReadOnce() async throws {
+        let width = 1170, height = 12_000, count = 92
+        let context = try #require(CGContext(
+            data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        context.setFillColor(CGColor(gray: 1, alpha: 1))
+        context.fill(CGRect(x: 0, y: 0, width: width, height: height))
+        let font = [kCTFontAttributeName: CTFontCreateWithName("Helvetica" as CFString, 45, nil)] as CFDictionary
+        func draw(_ text: String, x: Double, y: Double) {
+            context.textPosition = CGPoint(x: x, y: y)
+            CTLineDraw(CTLineCreateWithAttributedString(CFAttributedStringCreate(nil, text as CFString, font)!), context)
+        }
+        for i in 0..<count {
+            draw("PRODUCT \(100 + i)", x: 60, y: Double(height - 200 - 125 * i))
+            draw("\(200 + i).00", x: 900, y: Double(height - 200 - 125 * i))
+        }
+        let image = try #require(context.makeImage())
+        let rows = try await TextRecognizer().recognize([image]).components(separatedBy: "\n")
+        #expect(rows == (0..<count).map { "PRODUCT \(100 + $0) \(200 + $0).00" })
+    }
+
+    @Test func sectionsCoverATallPage() {
+        #expect(PageSection.sections(width: 1000, height: 4000).isEmpty)
+        let sections = PageSection.sections(width: 1000, height: 12_300)
+        #expect(sections.first?.owned.lowerBound == 0 && sections.last?.owned.upperBound == 12_300)
+        #expect(zip(sections, sections.dropFirst()).allSatisfy { $0.owned.upperBound == $1.owned.lowerBound })
+        #expect(sections.allSatisfy { $0.rect.minY >= 0 && $0.rect.maxY <= 12_300 && $0.rect.height <= 3000 })
+    }
+
     // A speck between a label and its amount doesn't come between them.
     @Test func speckDoesNotSplitARow() {
         #expect(TextRecognizer.rows([

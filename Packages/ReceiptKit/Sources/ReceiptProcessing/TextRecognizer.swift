@@ -39,14 +39,39 @@ public struct TextRecognizer: Sendable {
     }
 
     private static func visionLines(_ page: CGImage) async throws -> [String] {
+        let sections = PageSection.sections(width: page.width, height: page.height)
+        guard !sections.isEmpty else { return positionedRows(try await visionPieces(page)).map(\.text) }
+        // Vision now and then takes a section for upside down; cut a little differently, it doesn't.
+        let otherCuts = PageSection.sections(width: page.width, height: page.height, overlap: 0.1)
+        var lines: [String] = []
+        for (first, second) in zip(sections, otherCuts) {
+            var section = first
+            guard let image = page.cropping(to: section.rect) else { continue }
+            var pieces = try await visionPieces(image)
+            if isUpsideDown(pieces), let image = page.cropping(to: second.rect) {
+                section = second
+                pieces = try await visionPieces(image)
+            }
+            lines += positionedRows(pieces)
+                .filter { section.owned.contains(section.rect.minY + (1 - $0.y) * section.rect.height) }
+                .map(\.text)
+        }
+        return lines
+    }
+
+    private static func isUpsideDown(_ pieces: [Piece]) -> Bool {
+        pieces.count { $0.height < 0 } * 2 > pieces.count
+    }
+
+    private static func visionPieces(_ page: CGImage) async throws -> [Piece] {
         var request = RecognizeTextRequest()
         request.recognitionLevel = .accurate
         request.usesLanguageCorrection = true
         let observations = try await request.perform(on: page)
-        return rows(observations.compactMap { observation in
+        return observations.compactMap { observation in
             best(of: observation.topCandidates(5).map { ($0.string, $0.confidence) })
                 .map { Piece(text: $0, observation: observation) }
-        })
+        }
     }
 
     /// Vision's first reading, unless it is unsure of it and another one is a known store's
@@ -81,6 +106,11 @@ public struct TextRecognizer: Sendable {
     /// amount can be level with the label of the next row. So each piece joins the row whose
     /// last piece, followed along the local slope of the text, comes closest to it.
     static func rows(_ pieces: [Piece]) -> [String] {
+        positionedRows(pieces).map(\.text)
+    }
+
+    /// The rows, with the height at which each crosses the middle of the page.
+    private static func positionedRows(_ pieces: [Piece]) -> [(y: Double, text: String)] {
         guard !pieces.isEmpty else { return [] }
         let lineHeight = pieces.map(\.height).sorted()[pieces.count / 2]
         var slopes: [Int: Double] = [:]
@@ -117,7 +147,6 @@ public struct TextRecognizer: Sendable {
                         text: row.map(\.text).joined(separator: " "))
             }
             .sorted { $0.y > $1.y }
-            .map(\.text)
     }
 
     /// The slope of the text within some lines of `y`: the one that best lines pieces up with
