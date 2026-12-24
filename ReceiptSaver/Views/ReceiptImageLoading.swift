@@ -11,7 +11,9 @@ nonisolated enum ReceiptImageLoading {
     static func load(_ url: URL, maxPixelSize: Int? = nil) async -> CGImage? {
         guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
         guard let maxPixelSize else {
-            return CGImageSourceCreateImageAtIndex(source, 0, nil)
+            // Decoded here rather than on the main thread when first drawn.
+            let options = [kCGImageSourceShouldCacheImmediately: true] as CFDictionary
+            return CGImageSourceCreateImageAtIndex(source, 0, options)
         }
         let options: [CFString: Any] = [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
