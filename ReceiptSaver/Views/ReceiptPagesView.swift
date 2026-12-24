@@ -1,6 +1,14 @@
 import SwiftUI
 import CoreGraphics
 
+/// A page being pulled down to close the full-screen view.
+enum PagePull {
+    /// How far from where the finger went down.
+    case moved(CGSize)
+    /// Points per second, downward.
+    case ended(velocity: CGFloat)
+}
+
 /// The receipt's page images, pageable and zoomable (pinch or trackpad magnify, double-tap
 /// to zoom in where tapped and again to zoom out, drag to pan while zoomed). A paged
 /// `TabView` on iPhone and iPad, where the system zooms and pans (`ZoomableImageView`); on the Mac a horizontally paging scroll view with
@@ -11,14 +19,17 @@ struct ReceiptPagesView: View {
     let pageURLs: [URL]
     var isFullScreen = false
     var onOpenPage: ((Int) -> Void)?
+    /// iPhone and iPad only.
+    var onPull: ((PagePull) -> Void)?
 
     @State private var current: Int
 
     init(pageURLs: [URL], startPage: Int = 0, isFullScreen: Bool = false,
-         onOpenPage: ((Int) -> Void)? = nil) {
+         onOpenPage: ((Int) -> Void)? = nil, onPull: ((PagePull) -> Void)? = nil) {
         self.pageURLs = pageURLs
         self.isFullScreen = isFullScreen
         self.onOpenPage = onOpenPage
+        self.onPull = onPull
         _current = State(initialValue: pageURLs.indices.contains(startPage) ? startPage : 0)
     }
 
@@ -88,7 +99,8 @@ extension ReceiptPagesView {
         ZoomablePage(
             url: pageURLs[index], number: index + 1, count: pageURLs.count,
             maxPixelSize: isFullScreen ? nil : 3000,
-            onTap: onOpenPage.map { open in { open(index) } })
+            onTap: onOpenPage.map { open in { open(index) } },
+            onPull: onPull)
     }
 }
 
@@ -100,6 +112,7 @@ private struct ZoomablePage: View {
     let maxPixelSize: Int?
     /// A single tap; nil means single taps do nothing.
     let onTap: (() -> Void)?
+    let onPull: ((PagePull) -> Void)?
 
     @State private var image: CGImage?
     @State private var didFail = false
@@ -128,7 +141,7 @@ private struct ZoomablePage: View {
         Group {
             if let image {
                 #if os(iOS)
-                ZoomableImageView(image: image, label: label, onTap: onTap)
+                ZoomableImageView(image: image, label: label, onTap: onTap, onPull: onPull)
                 #else
                 Image(image, scale: 1, label: Text(label))
                     .resizable()

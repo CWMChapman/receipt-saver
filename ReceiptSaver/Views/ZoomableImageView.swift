@@ -10,12 +10,15 @@ struct ZoomableImageView: UIViewRepresentable {
     let label: String
     /// A single tap; nil means single taps do nothing.
     let onTap: (() -> Void)?
+    /// Pulling the zoomed-out image down; nil means that does nothing.
+    var onPull: ((PagePull) -> Void)?
 
     func makeUIView(context: Context) -> ZoomingImageScrollView { ZoomingImageScrollView() }
 
     func updateUIView(_ view: ZoomingImageScrollView, context: Context) {
         view.show(image)
         view.onTap = onTap
+        view.onPull = onPull
         view.accessibilityLabel = label
         view.accessibilityHint = onTap == nil ? nil : String(localized: "Opens the receipt full screen")
         view.accessibilityTraits = onTap == nil ? [.image, .supportsZoom] : [.image, .supportsZoom, .button]
@@ -24,7 +27,9 @@ struct ZoomableImageView: UIViewRepresentable {
 
 final class ZoomingImageScrollView: UIScrollView, UIScrollViewDelegate {
     var onTap: (() -> Void)?
+    var onPull: ((PagePull) -> Void)?
 
+    private let pull = UIPanGestureRecognizer()
     private let imageView = UIImageView()
     private var shownImage: CGImage?
     private var fittedSize: CGSize?
@@ -51,6 +56,9 @@ final class ZoomingImageScrollView: UIScrollView, UIScrollViewDelegate {
         let tap = UITapGestureRecognizer(target: self, action: #selector(tapped))
         tap.require(toFail: doubleTap)
         addGestureRecognizer(tap)
+        pull.addTarget(self, action: #selector(pulled))
+        pull.maximumNumberOfTouches = 1
+        addGestureRecognizer(pull)
     }
 
     @available(*, unavailable)
@@ -92,6 +100,26 @@ final class ZoomingImageScrollView: UIScrollView, UIScrollViewDelegate {
     func scrollViewDidZoom(_ scrollView: UIScrollView) {
         center()
         panGestureRecognizer.isEnabled = zoomScale > 1
+    }
+
+    // MARK: - Pulling down
+
+    /// Only downward, and only zoomed out: sideways turns the page, and zoomed in a drag pans.
+    override func gestureRecognizerShouldBegin(_ gesture: UIGestureRecognizer) -> Bool {
+        guard gesture === pull else { return super.gestureRecognizerShouldBegin(gesture) }
+        let velocity = pull.velocity(in: nil)
+        return onPull != nil && zoomScale <= 1 && !isZooming && velocity.y > abs(velocity.x)
+    }
+
+    /// Measured in the window, since the view itself follows the finger.
+    @objc private func pulled(_ gesture: UIPanGestureRecognizer) {
+        let translation = gesture.translation(in: nil)
+        switch gesture.state {
+        case .began, .changed: onPull?(.moved(CGSize(width: translation.x, height: translation.y)))
+        case .ended: onPull?(.ended(velocity: gesture.velocity(in: nil).y))
+        case .cancelled, .failed: onPull?(.ended(velocity: 0))
+        default: break
+        }
     }
 
     // MARK: - Taps
