@@ -14,8 +14,6 @@ struct ReceiptEditView: View {
     @Environment(\.dismiss) private var dismiss
 
     private let receiptID: UUID
-    private let suggestedCurrencies: [String]
-    private let otherCurrencies: [String]
     /// Whether the receipt had coordinates when the sheet opened.
     private let hadLocation: Bool
 
@@ -44,11 +42,6 @@ struct ReceiptEditView: View {
 
     init(receipt: Receipt) {
         receiptID = receipt.id
-        let suggested = ReceiptEditLogic.suggestedCurrencies(
-            current: receipt.currencyCode, region: Locale.current.currency?.identifier)
-        suggestedCurrencies = suggested
-        otherCurrencies = Locale.commonISOCurrencyCodes.filter { !suggested.contains($0) }
-            .sorted { Self.currencyName($0).localizedStandardCompare(Self.currencyName($1)) == .orderedAscending }
         hadLocation = receipt.latitude != nil && receipt.longitude != nil
         let fields = Fields(
             merchant: receipt.merchantName ?? "",
@@ -92,14 +85,7 @@ struct ReceiptEditView: View {
                     } label: {
                         Text("Total (\(currencySymbol))")
                     }
-                    Picker("Currency", selection: $fields.currencyCode) {
-                        Section { currencyOptions(suggestedCurrencies) }
-                        Section { currencyOptions(otherCurrencies) }
-                    }
-                    #if os(iOS)
-                    // Too many for a menu on a phone.
-                    .pickerStyle(.navigationLink)
-                    #endif
+                    CurrencyPicker("Currency", selection: $fields.currencyCode)
                 }
                 Section {
                     Toggle("Return By", isOn: $fields.hasReturnBy.animation())
@@ -148,15 +134,6 @@ struct ReceiptEditView: View {
         var components = Locale.Components(locale: .current)
         components.currency = Locale.Currency(fields.currencyCode)
         return Locale(components: components).currencySymbol ?? fields.currencyCode
-    }
-
-    private func currencyOptions(_ codes: [String]) -> some View {
-        ForEach(codes, id: \.self) { Text(verbatim: Self.currencyName($0)).tag($0) }
-    }
-
-    /// "Danish Krone (DKK)", in the user's language.
-    private static func currencyName(_ code: String) -> String {
-        Locale.current.localizedString(forCurrencyCode: code).map { "\($0) (\(code))" } ?? code
     }
 
     /// Order per the plan: apply edits → reschedule reminders → mark reviewed → dismiss.

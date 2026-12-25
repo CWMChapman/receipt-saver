@@ -96,13 +96,17 @@ public actor ReceiptStore: ModelActor {
     /// Saves the page images first, then inserts the receipt with `needsReview = true`.
     /// If the insert fails, the images are removed again. The images are encoded off this
     /// actor, so other calls are served meanwhile; none of them can know the new id yet.
-    public func createReceipt(pages: [CGImage], collection: CollectionID) async throws -> UUID {
+    /// `currencyCode` stands until processing finds the receipt's own, or the user changes it.
+    public func createReceipt(
+        pages: [CGImage], collection: CollectionID, currencyCode: String = "USD"
+    ) async throws -> UUID {
         let id = UUID()
         let names = try await imageStore.savePages(pages, for: id)
         do {
             let receipt = Receipt()
             receipt.id = id
             receipt.collection = collection
+            receipt.currencyCode = currencyCode
             receipt.pageFileNames = names
             receipt.needsReview = true
             modelContext.insert(receipt)

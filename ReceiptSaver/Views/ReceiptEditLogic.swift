@@ -63,10 +63,10 @@ nonisolated enum ReceiptEditLogic {
         }
     }
 
-    /// The currencies to offer first: the receipt's own, the region's, then common ones.
-    static func suggestedCurrencies(current: String, region: String?) -> [String] {
+    /// The currencies to offer first: the chosen one, the default one, then common ones.
+    static func suggestedCurrencies(current: String, preferred: String) -> [String] {
         var seen = Set<String>()
-        return ([current, region].compactMap(\.self) + ["DKK", "EUR", "SEK", "NOK", "GBP", "USD"])
+        return [current, preferred, "DKK", "EUR", "SEK", "NOK", "GBP", "USD"]
             .filter { seen.insert($0).inserted }
     }
 

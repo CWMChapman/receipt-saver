@@ -7,7 +7,7 @@ import ReceiptGlance
 import AppKit
 #endif
 
-/// App settings: default collection, reminder lead time, tags, export and import.
+/// App settings: default collection and currency, reminder lead time, tags, export and import.
 /// The Mac shows it in the Settings window (⌘,); iPhone and iPad in `SettingsSheet`.
 /// Errors are shown here rather than through `AppModel.lastError`, because on the Mac the
 /// main window's alert only appears while that window is key.
@@ -15,6 +15,7 @@ struct SettingsView: View {
     @Environment(AppModel.self) private var app
 
     @AppStorage(AppModel.defaultCollectionKey) private var defaultCollection = CollectionID.personal.rawValue
+    @AppStorage(AppModel.defaultCurrencyKey) private var defaultCurrency = AppModel.regionCurrency
     @AppStorage(AppModel.reminderLeadDaysKey) private var leadDays = AppModel.defaultReminderLeadDays
 
     // Tags
@@ -56,6 +57,7 @@ struct SettingsView: View {
     var body: some View {
         Form {
             collectionSection
+            currencySection
             remindersSection
             tagsSection
             dataSection
@@ -140,6 +142,17 @@ struct SettingsView: View {
             Text("Default Collection")
         } footer: {
             Text("Mine is the only collection for now.")
+        }
+    }
+
+    private var currencySection: some View {
+        Section {
+            CurrencyPicker("Currency", selection: $defaultCurrency)
+                .accessibilityLabel("Default currency")
+        } header: {
+            Text("Default Currency")
+        } footer: {
+            Text("For new receipts where no currency can be read. You can change it on each receipt.")
         }
     }
 
