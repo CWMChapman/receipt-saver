@@ -44,6 +44,18 @@ private func day(_ y: Int, _ m: Int, _ d: Int) -> Date {
         }
     }
 
+    /// The default currency stands until the receipt says otherwise.
+    @Test func theDefaultCurrencyIsForReceiptsWithoutOne() async throws {
+        try await withStore { store, _ in
+            let id = try await store.createReceipt(pages: [makePage()], collection: .personal, currencyCode: "DKK")
+            #expect(try await store.snapshot(id)?.currencyCode == "DKK")
+            _ = try await store.applyExtracted(ExtractedFieldValues(total: 12.5), to: id)
+            #expect(try await store.snapshot(id)?.currencyCode == "DKK")
+            _ = try await store.applyExtracted(ExtractedFieldValues(currencyCode: "EUR"), to: id)
+            #expect(try await store.snapshot(id)?.currencyCode == "EUR")
+        }
+    }
+
     @Test func userEditBlocksExtraction() async throws {
         try await withStore { store, _ in
             let id = try await store.createReceipt(pages: [makePage()], collection: .personal)

@@ -23,6 +23,8 @@ final class AppModel {
     static let defaultReminderLeadDays = 3
     /// UserDefaults key for the collection new receipts go to (Settings), a `CollectionID` raw value.
     static let defaultCollectionKey = "defaultCollection"
+    /// UserDefaults key for the currency of new receipts that don't show one (Settings), an ISO code.
+    static let defaultCurrencyKey = "defaultCurrency"
 
     let modelContainer: ModelContainer
     let imageStore: ImageStore
@@ -132,7 +134,7 @@ final class AppModel {
 
     // MARK: - Capture
 
-    /// Saves the pages as a new receipt in the default collection (Settings), then queues it
+    /// Saves the pages as a new receipt in the default collection and currency (Settings), then queues it
     /// for processing, which also schedules its reminders (processing may set a return-by
     /// date). Returns the new id so the window that started the capture can select it; nil
     /// if saving failed (`lastError` set).
@@ -140,7 +142,8 @@ final class AppModel {
     func ingest(pages: [CGImage]) async -> UUID? {
         let id: UUID
         do {
-            id = try await store.createReceipt(pages: pages, collection: Self.defaultCollection())
+            id = try await store.createReceipt(
+                pages: pages, collection: Self.defaultCollection(), currencyCode: Self.defaultCurrency())
         } catch {
             Self.logger.error("createReceipt failed: \(error, privacy: .private)")
             lastError = String(localized: "The receipt couldn't be saved.")
@@ -154,6 +157,13 @@ final class AppModel {
     static func defaultCollection(defaults: UserDefaults = .standard) -> CollectionID {
         defaults.string(forKey: defaultCollectionKey).flatMap(CollectionID.init(rawValue:)) ?? .personal
     }
+
+    /// The currency chosen in Settings, or the region's if none is.
+    static func defaultCurrency(defaults: UserDefaults = .standard) -> String {
+        defaults.string(forKey: defaultCurrencyKey) ?? regionCurrency
+    }
+
+    static var regionCurrency: String { Locale.current.currency?.identifier ?? "USD" }
 
     // MARK: - Processing
 
