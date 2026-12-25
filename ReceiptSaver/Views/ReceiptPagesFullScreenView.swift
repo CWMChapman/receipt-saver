@@ -8,52 +8,21 @@ struct ReceiptPagesFullScreenView: View {
     let startPage: Int
 
     @Environment(\.dismiss) private var dismiss
-    @State private var pull: CGSize = .zero
-    @State private var height: CGFloat = 1
-
-    /// 0 at rest, 1 once pulled a third of the screen down.
-    private var progress: CGFloat { min(1, max(0, pull.height / (height / 3))) }
+    @State private var closing = PullToClose()
 
     var body: some View {
-        ReceiptPagesView(pageURLs: pageURLs, startPage: startPage, isFullScreen: true, onPull: pulled)
-            .scaleEffect(1 - 0.15 * progress)
-            .offset(pull)
-            .background(Color.black.opacity(1 - progress).ignoresSafeArea())
+        ReceiptPagesView(pageURLs: pageURLs, startPage: startPage, isFullScreen: true,
+                         onPull: { closing.handle($0, dismiss: dismiss) })
+            .follows(closing, over: .black)
             .overlay(alignment: .topTrailing) {
                 Button("Done") { dismiss() }
                     .font(.headline)
                     .buttonStyle(.borderedProminent)
                     .padding()
                     .accessibilityLabel("Close Receipt")
-                    .opacity(1 - progress)
+                    .opacity(1 - closing.progress)
             }
-            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = max(1, $0) }
             .environment(\.colorScheme, .dark)
             .accessibilityAction(.escape) { dismiss() }
-            #if os(iOS)
-            .presentationBackground(.clear)
-            #endif
-    }
-
-    private func pulled(_ change: PagePull) {
-        switch change {
-        case .moved(let distance):
-            // Back above the start it stays put.
-            pull = CGSize(width: distance.width, height: max(0, distance.height))
-        case .ended(let velocity):
-            // Far enough or a flick, but not if it was on its way back up.
-            guard velocity > -100, pull.height > height / 6 || velocity > 800 else {
-                withAnimation(.spring(duration: 0.3)) { pull = .zero }
-                return
-            }
-            withAnimation(.easeOut(duration: 0.2)) {
-                pull.height = height * 1.2
-            } completion: {
-                // It is out of sight already.
-                var transaction = Transaction()
-                transaction.disablesAnimations = true
-                withTransaction(transaction) { dismiss() }
-            }
-        }
     }
 }

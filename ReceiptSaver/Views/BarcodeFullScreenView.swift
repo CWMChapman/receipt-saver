@@ -8,6 +8,7 @@ import ReceiptProcessing
 /// The receipt's barcode, large and black on white for a cashier's scanner, with the screen
 /// at full brightness (iPhone and iPad). With several codes it starts on the preferred one
 /// and lets the user swipe between them and choose which one shows first next time.
+/// Done closes it, and on iPhone and iPad so does pulling it down, like the full-screen receipt.
 /// Reads the receipt by id with `@Query`: if it is deleted while showing (e.g. in another
 /// window), the view closes instead of reading a deleted model.
 struct BarcodeFullScreenView: View {
@@ -19,6 +20,7 @@ struct BarcodeFullScreenView: View {
     /// The code showing; nil until the user moves, meaning the preferred one.
     @State private var chosen: Int?
     @State private var errorMessage: String?
+    @State private var closing = PullToClose()
 
     private static let logger = Logger(subsystem: "ReceiptSaver", category: "Barcode")
 
@@ -68,7 +70,12 @@ struct BarcodeFullScreenView: View {
         .padding()
         .foregroundStyle(.black)
         .tint(.blue)
-        .background(Color.white.ignoresSafeArea())
+        .contentShape(.rect)
+        #if os(iOS)
+        .gesture(PullDownGesture { closing.handle($0, dismiss: dismiss) })
+        #endif
+        .follows(closing, over: .white)
+        .accessibilityAction(.escape) { dismiss() }
         .environment(\.colorScheme, .light)
         .boostsScreenBrightness()
         .onChange(of: codes.count) { _, count in
